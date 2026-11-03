@@ -80,6 +80,10 @@ test('Local API enforces extension origin, methods, body validation and response
   const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(request) });
   assert.equal(response.status, 200); assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
   assert.deepEqual(await response.json(), { snapshotId: request.snapshotId, status: 'continue', reason: '', action: 'relay.click("e2");', rawResponse: JSON.stringify({ status: 'continue', action: 'relay.click("e2");', reason: '' }) });
+  const unknown = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, snapshotText: 'page "Shop"\n[e1] button "Only control"' }) });
+  assert.equal(unknown.status, 422); assert.equal((await unknown.json()).code, 'UNKNOWN_REFERENCE');
+  const empty = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, snapshotText: 'page "Empty"' }) });
+  assert.equal(empty.status, 422); assert.equal((await empty.json()).code, 'NO_CONTROLS');
 });
 
 test('Extension orchestration pins document IDs and reports dispatched commands', async () => {
@@ -109,12 +113,51 @@ test('Step envelope requires one action or an explicit terminal status', () => {
   for (const value of [{ status: 'done', action: '', reason: 'Observed results' }, { status: 'blocked', action: '', reason: 'No target' }, { status: 'continue', action: 'relay.click("e1");', reason: '' }]) assert.equal(RelayScript.parseDecision(JSON.stringify(value)).status, value.status);
   for (const value of [{ status: 'continue', action: '', reason: '' }, { status: 'done', action: 'relay.click("e1");', reason: '' }, { status: 'blocked', action: '', reason: '' }, { status: 'continue', action: 'relay.type("e1","x");relay.click("e2");', reason: '' }, { action: '' }]) assert.throws(() => RelayScript.parseDecision(value));
 });
+test('Unknown references and empty snapshots are rejected by the backend', async () => {
+  assert.deepEqual(RelayScript.references('page "Shop"\n[e1] button "A [e99]"\nheading "[e98]"'), ['e1']);
+  await assert.rejects(generateScript(request, { apiKey: 'fixture', fetchImpl: async () => result('relay.click("e99");') }), (error) => error.code === 'UNKNOWN_REFERENCE' && error.status === 422);
+  let calls = 0;
+  await assert.rejects(generateScript({ ...request, snapshotText: 'page "Empty"' }, { apiKey: 'fixture', fetchImpl: async () => { calls++; } }), (error) => error.code === 'NO_CONTROLS');
+  assert.equal(calls, 0);
+});
+test('Recovery uses new snapshots, no screenshot, and no fabricated completed history', async () => {
+  for (const scenario of ['unknown-once', 'backend-unknown', 'detached', 'execute-stale', 'model-navigation']) {
+    const { run, requests, progress, executed } = await bridge(scenario);
+    await run('search', (state) => progress.push(state));
+    assert.equal(progress.at(-1).status, 'Model reports complete', scenario);
+    assert.equal(executed.length, 2, scenario);
+    assert.equal(requests[1].history.length, 0, scenario);
+    assert.ok(requests[1].recoveryContext, scenario);
+    assert.equal(requests[1].screenshot, undefined, scenario);
+    assert.notEqual(requests[0].snapshotId, requests[1].snapshotId);
+  }
+});
+test('Recovery limits and consumed commands never replay actions', async () => {
+  const repeating = await bridge('unknown-always');
+  await repeating.run('search', (state) => repeating.progress.push(state));
+  assert.equal(repeating.requests.length, 3); assert.equal(repeating.executed.length, 0);
+  assert.match(repeating.progress.at(-1).detail, /Recovery limit/);
+  const consumed = await bridge('execute-consumed');
+  await consumed.run('search', (state) => consumed.progress.push(state));
+  assert.equal(consumed.requests.length, 1); assert.ok(consumed.progress.at(-1).pending);
+  const capped = await bridge('limit-with-recovery');
+  await capped.run('search', (state) => capped.progress.push(state));
+  assert.equal(capped.requests.length, 13); assert.equal(capped.executed.length, 10);
+});
+test('Empty control readiness waits without calling the model, supports cancellation and late controls', async () => {
+  for (const scenario of ['empty', 'empty-cancel', 'delayed']) {
+    const context = await bridge(scenario);
+    await context.run('search', (state) => context.progress.push(state));
+    if (scenario === 'delayed') { assert.equal(context.requests.length, 3); assert.equal(context.progress.at(-1).status, 'Model reports complete'); }
+    else { assert.equal(context.requests.length, 0); assert.match(context.progress.at(-1).detail, /No usable controls detected|Stopped by user/); }
+  }
+});
 test('Screenshot capture changes and capture failures stop before any model request', async () => {
   for (const scenario of ['capture-failure', 'capture-tab', 'capture-document', 'capture-scroll', 'capture-viewport', 'capture-url']) {
     const { run, progress, requests, executed } = await bridge(scenario);
     await run('search', (state) => progress.push(state));
     assert.equal(requests.length, 0, scenario); assert.equal(executed.length, 0, scenario);
-    assert.match(progress.at(-1).detail, /Screenshot capture failed/);
+    assert.match(progress.at(-1).detail, /Screenshot capture failed|Target tab changed/);
   }
 });
 test('Backend sends initial image as a multipart message and validates image boundaries', async () => {
@@ -145,6 +188,7 @@ test('Backend forwards only current DOM and validated action history', async () 
   const history = [{ command: 'relay.type("e1","headphones");', target: 'searchbox Search', outcome: 'dispatched', url: 'https://example.com' }];
   await generateScript({ ...request, history }, { apiKey: 'fixture', fetchImpl: async (_url, options) => {
     const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(payload.availableReferences, ['e1', 'e2']);
     assert.deepEqual(payload.executionHistory, history); assert.equal(payload.pageSnapshot, request.snapshotText);
     assert.equal(payload.executorCapabilities.maxCommands, 1);
     return result('relay.click("e2");');
@@ -186,9 +230,13 @@ async function bridge(scenario) {
       if (!injection.target.documentIds) {
         if (!injection.args) return [{ documentId, result: tab.url }];
         captures++;
+        if (['empty', 'delayed', 'empty-cancel'].includes(scenario) && (scenario !== 'delayed' || captures < 3)) return [{ documentId, result: { snapshotId: `snapshot-${captures}`, snapshotText: 'page "Loading"\nframe "Embedded content" [not inspected]', stats: { includedControls: 0, uninspectedFrames: 1 }, viewState: { ...view } } }];
         return [{ documentId, result: { snapshotId: `snapshot-${captures}`, viewState: { ...view }, url: tab.url, snapshotText: captures === 1 ? request.snapshotText : 'page "Shop"\n[e1] searchbox "Search" filled\n[e2] button "Clear query"\n[e3] button "Search"' } }];
       }
       const [operation, parameters] = injection.args;
+      if (scenario === 'detached' && operation === 'validate' && captures === 1) return [{ result: { ok: false, error: 'Target was captured but detached.', code: 'DETACHED_TARGET' } }];
+      if (scenario === 'execute-stale' && operation === 'execute' && captures === 1) return [{ result: { ok: false, error: 'Target changed before dispatch.', code: 'TARGET_CHANGED', dispatched: false } }];
+      if (scenario === 'execute-consumed' && operation === 'execute') return [{ result: { ok: false, error: 'Handler changed target after command started.', code: 'TARGET_CHANGED', dispatched: true } }];
       if (injection.target.documentIds[0] !== documentId) throw new Error('Document changed');
       if (operation === 'viewState') return [{ result: { ok: true, value: { ...view } } }];
       if (scenario === 'stale' && operation === 'validate') return [{ result: { ok: false, error: 'Target changed' } }];
@@ -203,11 +251,15 @@ async function bridge(scenario) {
   }, fetch: async (_url, options) => {
     if (scenario === 'request-timeout') return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true }));
     const sent = JSON.parse(options.body); requests.push(sent);
+    if (scenario === 'model-navigation' && requests.length === 1) documentId = 'document-2';
+    if ((scenario === 'backend-unknown' && requests.length === 1) || (scenario === 'limit-with-recovery' && requests.length <= 2)) return { ok: false, json: async () => ({ error: 'Unknown e99', code: 'UNKNOWN_REFERENCE', action: 'relay.click("e99");', script: '{}' }) };
     if (scenario === 'switch') tab = { ...tab, id: 8 };
     if (scenario === 'cancel') api.stop();
     if (scenario === 'provider-error') return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
-    let action = captures === 1 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
-    let status = captures > 2 ? 'done' : 'continue';
+    let action = sent.history.length === 0 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
+    let status = sent.history.length >= 2 ? 'done' : 'continue';
+    if ((scenario === 'unknown-once' && requests.length === 1) || scenario === 'unknown-always') action = 'relay.click("e99");';
+    if (scenario === 'limit-with-recovery') { action = `relay.type("e1", "text ${requests.length}");`; status = 'continue'; }
     if (scenario === 'repeat') { action = 'relay.click("e1");'; status = 'continue'; }
     if (scenario === 'limit') { action = `relay.type("e1", "text ${captures}");`; status = 'continue'; }
     if (scenario === 'invalid') action = 'alert(1);';
@@ -216,10 +268,10 @@ async function bridge(scenario) {
     const decision = { status, action: status === 'continue' ? action : '', reason: status === 'blocked' ? 'Unavailable' : '' };
     return { ok: true, json: async () => ({ snapshotId: sent.snapshotId, ...decision, rawResponse: JSON.stringify(decision) }) };
   } };
-  if (scenario === 'loading-timeout') {
+  if (['loading-timeout', 'empty', 'delayed', 'empty-cancel'].includes(scenario)) {
     let now = 0;
     sandbox.Date = class extends Date { static now() { now += 1000; return now; } };
-    sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 100 ? 0 : ms);
+    sandbox.setTimeout = (fn, ms) => setTimeout(() => { if (scenario === 'empty-cancel' && ms === 500) api.stop(); fn(); }, [100, 500].includes(ms) ? 0 : ms);
   }
   if (scenario === 'request-timeout') sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 125000 ? 5 : ms);
   vm.createContext(sandbox);

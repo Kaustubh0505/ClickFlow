@@ -4,7 +4,7 @@
   const supportedActions = Object.freeze(['type', 'fill', 'clear', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press']);
   const supportedKeys = Object.freeze(['ENTER', 'TAB', 'SHIFT+TAB', 'ESC', 'BACKSPACE', 'DELETE', 'ARROWDOWN', 'ARROWUP', 'ARROWLEFT', 'ARROWRIGHT', 'CTRL+A', 'META+A']);
   function parse(script) {
-    if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty Relay script of at most 4,000 characters.');
+    if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty ClickFlow script of at most 4,000 characters.');
     const commands = [];
     const statement = /\s*relay\.([A-Za-z]+)\s*\(\s*((?:"(?:[^"\\\x00-\x1f]|\\[^\r\n])*"|[0-9]+)(?:\s*,\s*(?:"(?:[^"\\\x00-\x1f]|\\[^\r\n])*"|[0-9]+))*)?\s*\)\s*;/y;
     let offset = 0;
@@ -12,7 +12,7 @@
       if (!script.slice(offset).trim()) break;
       statement.lastIndex = offset;
       const match = statement.exec(script);
-      if (!match) throw new Error('Invalid Relay command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.');
+      if (!match) throw new Error('Invalid ClickFlow command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.');
       const action = match[1];
       if (!supportedActions.includes(action)) throw new Error(`relay.${action} is not implemented by this executor.`);
       let args;
@@ -47,7 +47,7 @@
       if (response.length > 32000) throw new Error('LLM response is too large.');
       try { value = JSON.parse(response); } catch { throw new Error('LLM must return a JSON object with an action string.'); }
     } else value = response;
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || typeof value.action !== 'string') throw new Error('Expected exactly {"action":"Relay commands"}.');
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || typeof value.action !== 'string') throw new Error('Expected exactly {"action":"ClickFlow commands"}.');
     if (!value.action.trim()) return Object.freeze({ action: '', commands: Object.freeze([]) });
     return Object.freeze({ action: value.action, commands: parse(value.action) });
   }
@@ -63,5 +63,15 @@
     if (value.status === 'blocked' && !value.reason.trim()) throw new Error('blocked requires a reason.');
     return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands) });
   }
-  globalThis.RelayScript = Object.freeze({ parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+  function references(snapshotText) {
+    return Array.from(snapshotText.matchAll(/^\[(e[1-9]\d*)\] /gm), (match) => match[1]);
+  }
+  function validateReferences(commands, snapshotText) {
+    const available = new Set(references(snapshotText));
+    for (const command of commands) if (command.id && !available.has(command.id)) {
+      const error = new Error(`Reference ${command.id} was not present in the current snapshot.`);
+      error.code = 'UNKNOWN_REFERENCE'; throw error;
+    }
+  }
+  globalThis.RelayScript = Object.freeze({ references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
 })();

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf9fc">
-  <meta name="description" content="Relay — a browser automation side panel UI prototype.">
-  <title>Relay · Browser side panel</title>
+  <meta name="description" content="ClickFlow — a browser automation side panel UI prototype.">
+  <title>ClickFlow · Browser side panel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%236e56cf'/%3E%3Cpath d='m12 10 17 12-9 1-4 8z' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
   <script src="relay-script.js" defer></script>
@@ -34,9 +34,9 @@
     <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m5 3 15 10-8 1-3 7z"/></symbol>
   </defs></svg>
 
-  <main class="panel" aria-label="Relay browser assistant">
+  <main class="panel" aria-label="ClickFlow browser assistant">
     <header class="header">
-      <a class="brand" href="#" aria-label="Relay home"><span class="brand-mark"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m8 5 15 11-8 1-3 7z"/><path class="brand-ray" d="M20 5v4m-2-2h4"/></svg></span><span>relay<span class="brand-period">.</span></span></a>
+      <a class="brand" href="#" aria-label="ClickFlow home"><span class="brand-mark"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m8 5 15 11-8 1-3 7z"/><path class="brand-ray" d="M20 5v4m-2-2h4"/></svg></span><span>ClickFlow<span class="brand-period">.</span></span></a>
       <span class="preview-badge">Preview</span>
       <div class="header-actions">
         <button class="icon-button" id="new-task" aria-label="New task" title="New task"><svg><use href="#i-plus"/></svg></button>
@@ -82,6 +82,6 @@
     <div class="toast" id="toast" role="status" hidden></div>
   </main>
 
-  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. Relay doesn’t read pages or perform browser actions yet.</p></div><button class="primary-button" id="settings-done">Done</button></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. ClickFlow doesn’t read pages or perform browser actions yet.</p></div><button class="primary-button" id="settings-done">Done</button></dialog>
 </body>
 </html>

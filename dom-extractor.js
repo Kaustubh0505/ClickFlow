@@ -1,4 +1,4 @@
-/* Relay DOM snapshotter. Load in the page being inspected; no network or DOM writes. */
+/* ClickFlow DOM snapshotter. Load in the page being inspected; no network or DOM writes. */
 (() => {
   'use strict';
 
@@ -93,6 +93,8 @@
     const nodes = collectElements(doc);
     const styles = new WeakMap();
     const visibility = new WeakMap();
+    const rejection = new WeakMap();
+    const rejected = { hidden: 0, offscreen: 0, ancestorClipped: 0, outsideModal: 0, budget: 0 };
     const registry = new Map();
     let clippedFields = 0;
     const style = (node) => {
@@ -124,16 +126,26 @@
       if (visibility.has(node)) return visibility.get(node);
       const css = style(node);
       let result = false;
-      if (!suppressed(node) && css.visibility !== 'hidden' && css.visibility !== 'collapse') {
+      let reason = 'offscreen';
+      if (suppressed(node) || css.visibility === 'hidden' || css.visibility === 'collapse') reason = 'hidden';
+      if (reason !== 'hidden') {
         for (const rect of node.getClientRects()) {
           if (rect.width <= 0 || rect.height <= 0) continue;
           let left = Math.max(0, rect.left);
           let top = Math.max(0, rect.top);
           let right = Math.min(view.innerWidth, rect.right);
           let bottom = Math.min(view.innerHeight, rect.bottom);
+          if (right <= left || bottom <= top) continue;
+          reason = 'ancestorClipped';
           for (let ancestor = composedParent(node); ancestor && right > left && bottom > top; ancestor = composedParent(ancestor)) {
             const ancestorCSS = style(ancestor);
             if (ancestorCSS.display === 'contents') continue;
+            // Root overflow clips at the viewport, not the root's content box.
+            // In HTML, body overflow is propagated when root overflow is visible;
+            // a zero-height body can still paint an entire visible application.
+            const root = doc.documentElement;
+            const rootCSS = style(root);
+            if (ancestor === root || (ancestor === doc.body && rootCSS.overflowX === 'visible' && rootCSS.overflowY === 'visible')) continue;
             const bounds = ancestor.getBoundingClientRect();
             // Axis-aligned clipping approximation; rotated clips and occlusion need visual evidence.
             if (/^(hidden|clip|scroll|auto|overlay)$/.test(ancestorCSS.overflowX)) {
@@ -149,6 +161,7 @@
         }
       }
       visibility.set(node, result);
+      if (!result) rejection.set(node, reason);
       return result;
     }
 
@@ -293,7 +306,9 @@
       else if (CONTEXT_ROLES.has(explicit)) kind = explicit;
       else if (node.localName === 'dialog' && node.open) kind = 'dialog';
       else if (node.localName === 'iframe') kind = 'frame';
-      if ((!role && !kind) || !inModal(node) || !visible(node)) continue;
+      if (!role && !kind) continue;
+      if (!inModal(node)) { if (role) rejected.outsideModal++; continue; }
+      if (!visible(node)) { if (role) rejected[rejection.get(node) || 'offscreen']++; continue; }
       if (role) {
         const name = nameOf(node);
         const description = descriptionOf(node, name);
@@ -334,7 +349,7 @@
     for (const entry of controls) {
       const id = `e${includedControls + 1}`;
       const line = `[${id}] ${entry.tail}`;
-      if (includedControls >= maxElements || used + line.length + 1 > available) { dropped++; continue; }
+      if (includedControls >= maxElements || used + line.length + 1 > available) { dropped++; rejected.budget++; continue; }
       selected.push({ order: entry.order, line }); registry.set(id, entry.node);
       includedControls++; used += line.length + 1;
     }
@@ -350,6 +365,7 @@
       text,
       stats: Object.freeze({
         scannedElements: nodes.length,
+        rejections: Object.freeze(rejected),
         candidateControls: candidates,
         includedControls,
         omittedCandidates: candidates - includedControls,

@@ -6,11 +6,13 @@
   const controlLine = (text, id) => text.split('\n').find((line) => line.startsWith(`[${id}] `));
   // Typing is expected to change empty/filled; other role/name/state changes invalidate a target.
   const identity = (line) => line?.replace(/^\[e\d+\] /, '').replace(/\s(?:empty|filled)(?=\s|$)/g, '');
+  const failure = (code, message) => Object.assign(new Error(message), { code });
   function capture(step = 1) {
     const snapshot = globalThis.RelayDOM.capture();
     const snapshotId = crypto.randomUUID();
     retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false };
-    console.log(`[Relay step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
+    console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
+    console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
     return { snapshotId, snapshotText: snapshot.text, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName || '' };
   }
   function viewState(snapshotId) {
@@ -19,18 +21,19 @@
   }
   function session(snapshotId) {
     if (document.visibilityState !== 'visible') throw new Error('Target tab is no longer visible. Start a new task.');
-    if (!retained || retained.snapshotId !== snapshotId || retained.href !== location.href || retained.finished) throw new Error('The page or snapshot changed. Start a new task.');
+    if (!retained || retained.snapshotId !== snapshotId || retained.href !== location.href || retained.finished) throw failure('SNAPSHOT_CHANGED', 'The page or snapshot changed.');
     return retained;
   }
   function target(run, command) {
+    if (!controlLine(run.snapshot.text, command.id)) throw failure('UNKNOWN_REFERENCE', `Reference ${command.id} was not present in the captured snapshot.`);
     const node = run.snapshot.getElement(command.id);
-    if (!node) throw new Error(`Target ${command.id} is no longer on the page.`);
+    if (!node) throw failure('DETACHED_TARGET', `Target ${command.id} was captured but has since been detached.`);
     const fresh = globalThis.RelayDOM.capture();
     let freshId = null;
     for (let i = 1; i <= fresh.stats.includedControls; i++) {
       if (fresh.getElement(`e${i}`) === node) { freshId = `e${i}`; break; }
     }
-    if (!freshId || identity(controlLine(fresh.text, freshId)) !== identity(controlLine(run.snapshot.text, command.id))) throw new Error(`Target ${command.id} changed or is no longer visible. Start a new task.`);
+    if (!freshId || identity(controlLine(fresh.text, freshId)) !== identity(controlLine(run.snapshot.text, command.id))) throw failure('TARGET_CHANGED', `Target ${command.id} changed or is no longer visible.`);
     if (node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true') throw new Error(`Target ${command.id} is disabled.`);
     if (['type', 'fill', 'clear', 'selectText'].includes(command.action)) {
       const supported = node instanceof HTMLTextAreaElement || (node instanceof HTMLInputElement && ['text', 'search', 'email', 'url', 'tel'].includes(node.type));
@@ -51,6 +54,11 @@
     return { count: commands.length };
   }
   function execute(snapshotId, index) {
+    const before = retained?.next;
+    try { return executeCommand(snapshotId, index); }
+    catch (error) { error.dispatched = retained?.next !== before; throw error; }
+  }
+  function executeCommand(snapshotId, index) {
     const run = session(snapshotId);
     if (!run.commands || index !== run.next) throw new Error('Invalid or repeated command sequence.');
     const command = run.commands[index];
@@ -126,14 +134,14 @@
     node.dispatchEvent(new KeyboardEvent('keyup', { key: names[key], bubbles: true, composed: true }));
   }
   function logResponse(text, step = 1) {
-    console.log(`[Relay step ${step}] Raw LLM response:\n` + text);
+    console.log(`[ClickFlow step ${step}] Raw LLM response:\n` + text);
   }
   function settle() {
     return new Promise((resolve) => {
       const start = performance.now();
       let lastMutation = start;
       const observed = new WeakSet();
-      // Relay operates in an isolated world and inserts no page markup. Logs,
+      // ClickFlow operates in an isolated world and inserts no page markup. Logs,
       // snapshot registries, and observers therefore do not trigger this observer.
       const observe = (root) => {
         if (!observed.has(root)) {

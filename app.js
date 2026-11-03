@@ -130,7 +130,7 @@ function renderPlan() {
   root.append(element('div', 'task-bubble', currentTask.prompt));
   const response = element('div', 'response-header');
   const brand = element('span', 'mini-brand'); brand.append(icon('cursor'));
-  response.append(brand, element('span', '', 'Relay'));
+  response.append(brand, element('span', '', 'ClickFlow'));
   root.append(response, element('h2', '', 'A plan before the clicks.'), element('p', 'plan-description', currentTask.context ? 'Here’s a starting point, with the example page included as context.' : 'Here’s a starting point based on your task.'));
   const steps = element('ol', 'plan-steps');
   planSteps(currentTask.prompt).forEach(([title, description], index) => {
@@ -237,7 +237,7 @@ if (extension) {
   $('#send-button').title = 'Run task';
   $('#plan-view').setAttribute('aria-live', 'polite');
   $('.footer-meta').replaceChildren(element('span', '', 'Nemotron · One script per task'));
-  $('.settings-info p').textContent = 'Nemotron via OpenRouter generates up to ten supported Relay commands. Commands execute automatically on the active page. Your API key stays in the local server.';
+  $('.settings-info p').textContent = 'Nemotron via OpenRouter generates up to ten supported ClickFlow commands. Commands execute automatically on the active page. Your API key stays in the local server.';
   $('.context-label').textContent = 'Active tab';
   $('#context-toggle').hidden = true;
   $('#remove-context').hidden = true;
@@ -260,7 +260,7 @@ if (extension) {
       $('#context-chip > span').textContent = new URL(tab.url).hostname;
     } catch {
       $('.page-info > span').textContent = 'Select a page';
-      $('.page-info small').textContent = 'Click Relay in the Chrome toolbar';
+      $('.page-info small').textContent = 'Click ClickFlow in the Chrome toolbar';
       $('#context-chip > span').textContent = 'Active page required';
     }
   }

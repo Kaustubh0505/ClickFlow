@@ -7,7 +7,7 @@
     RelayPage.validate(first.snapshotId, `relay.type("${search}", "headphones");`); RelayPage.execute(first.snapshotId, 0);
     await RelayPage.settle();
     const second = RelayPage.capture(2), newButton = ref(second, 'button "Search"');
-    check(oldButton !== newButton, 'Typing rerenders the Search button and shifts its Relay reference');
+    check(oldButton !== newButton, 'Typing rerenders the Search button and shifts its ClickFlow reference');
     check(first.snapshotId !== second.snapshotId, 'Each step receives a new snapshot');
     let staleRejected = false;
     try { RelayPage.validate(first.snapshotId, `relay.click("${oldButton}");`); } catch { staleRejected = true; }
@@ -22,6 +22,6 @@
     const churn = setInterval(() => { delayed.textContent = String(performance.now()); }, 50);
     const busyStart = performance.now(); await RelayPage.settle(); clearInterval(churn);
     check(performance.now() - busyStart >= 1900 && performance.now() - busyStart < 3000, 'Continuously changing pages settle within the bounded two-second wait');
-    document.title = 'PASS: Relay fresh DOM checks';
-  } catch (error) { const row = document.createElement('li'); row.textContent = `FAIL: ${error.message}`; results.append(row); document.title = 'FAIL: Relay fresh DOM checks'; }
+    document.title = 'PASS: ClickFlow fresh DOM checks';
+  } catch (error) { const row = document.createElement('li'); row.textContent = `FAIL: ${error.message}`; results.append(row); document.title = 'FAIL: ClickFlow fresh DOM checks'; }
 })();

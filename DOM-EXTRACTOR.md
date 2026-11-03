@@ -2,7 +2,7 @@
 
 `dom-extractor.js` is a standalone browser script with no dependencies. It exposes `window.RelayDOM.capture(options)` in the document where it is loaded. Loading the script does not start extraction. It does not access another tab.
 
-The Relay preview loads it automatically. On another page, run the complete contents of `dom-extractor.js` as a browser DevTools Snippet or through a future extension content script, then call the API. This milestone does not install an extension or add active-tab permissions.
+The ClickFlow preview loads it automatically. On another page, run the complete contents of `dom-extractor.js` as a browser DevTools Snippet or through a future extension content script, then call the API. This milestone does not install an extension or add active-tab permissions.
 
 ## Use
 
@@ -25,9 +25,11 @@ heading "Find a product"
 [e4] button "Add to cart" disabled
 ```
 
-Controls with an HTML `id` include it as `id="actual-id"`. This is the exact attribute value, with JSON escaping. Controls without IDs omit that field. Duplicate HTML IDs remain distinct through their bracketed Relay references, including across open shadow roots. The LLM uses the actual ID as context and still returns commands using the bracketed Relay reference, which resolves the retained element directly. Very long IDs count against the output budget.
+Controls with an HTML `id` include it as `id="actual-id"`. This is the exact attribute value, with JSON escaping. Controls without IDs omit that field. Duplicate HTML IDs remain distinct through their bracketed ClickFlow references, including across open shadow roots. The LLM uses the actual ID as context and still returns commands using the bracketed ClickFlow reference, which resolves the retained element directly. Very long IDs count against the output budget.
 
 Only `snapshot.text` needs to go to the LLM. DOM references remain in the returned snapshot's private in-memory registry. No element IDs or other attributes are added to the page. Separate snapshots may reuse IDs such as `e1`; always resolve against the exact snapshot given to the LLM. Capture again after navigation, scrolling, or UI changes. `getElement()` returns `null` for unknown IDs, detached nodes, or nodes moved to another document; it does not guarantee that a still-connected element remains visible or unchanged.
+
+`stats.rejections` counts control exclusions by `outsideModal`, `hidden` (suppressed or invisible), `offscreen` (including absent/zero-area rectangles), `ancestorClipped`, and `budget`. Counts follow the filtering pipeline and do not count optional context. Root overflow is evaluated at viewport bounds; when HTML body overflow is propagated from a visible-overflow document root, the body's own content box is not used to clip descendants. Ordinary containers still apply ancestor clipping. `/tests/root-overflow.html` reproduces a visible application beneath a zero-height body.
 
 ## Options and limits
 
@@ -78,7 +80,7 @@ Nearby headings, legends, alerts/status, dialogs and short control descriptions 
 
 ## Browser checks
 
-Run `npm run dev`, open `/tests/extractor.html` on the local preview, and click **Run extractor tests**. The fixture suite includes native/custom controls, accessible names, private field values, modal focus order, closed details, clipping, shadow DOM/slots, iframe boundaries, detached references, DOM-mutation detection, escaping, size limits, deterministic order and the real Relay panel. A viewport of 1100×1000 was used for the recorded run so all test controls fit in view.
+Run `npm run dev`, open `/tests/extractor.html` on the local preview, and click **Run extractor tests**. The fixture suite includes native/custom controls, accessible names, private field values, modal focus order, closed details, clipping, shadow DOM/slots, iframe boundaries, detached references, DOM-mutation detection, escaping, size limits, deterministic order and the real ClickFlow panel. A viewport of 1100×1000 was used for the recorded run so all test controls fit in view.
 
 `npm run check` checks JavaScript syntax. The browser fixture run passed 23/23 checks with no captured console warnings/errors. Evidence is in `qa/extractor-browser-results.json` and `qa/extractor-tests.png`.
 

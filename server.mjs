@@ -6,6 +6,7 @@ import { APIError, generateScript } from './llm.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js', 'relay-script.js', 'extension-client.js', 'demo.html', 'demo.js', 'tests/extractor.html', 'tests/extractor-tests.js', 'tests/actions.html', 'tests/actions-tests.js', 'page-runtime.js'].map((file) => [`/${file}`, file]));
 files.set('/', 'index.html');
+for (const file of ['tests/root-overflow.html', 'tests/root-overflow.js']) files.set(`/${file}`, file);
 for (const file of ['screenshot.js', 'tests/screenshot.html', 'tests/screenshot-browser.js', 'tests/loop.html', 'tests/loop-browser.js']) files.set(`/${file}`, file);
 const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-super-vl:free', extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
@@ -16,7 +17,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (pathname === '/api/llm/script') {
       if (!origin) { json(response, 503, { error: 'Set RELAY_EXTENSION_ID to the ID shown in chrome://extensions, then restart the server.' }); return; }
-      if (request.headers.origin !== origin) { json(response, 403, { error: 'This origin is not authorized to use the Relay API.' }); return; }
+      if (request.headers.origin !== origin) { json(response, 403, { error: 'This origin is not authorized to use the ClickFlow API.' }); return; }
       response.setHeader('Access-Control-Allow-Origin', origin);
       response.setHeader('Vary', 'Origin');
       if (request.method === 'OPTIONS') {
@@ -41,7 +42,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
         response.once('close', disconnected);
         try { json(response, 200, await generateScript(body, { apiKey, model, fetchImpl, signal: controller.signal })); }
         finally { generating = false; response.removeListener('close', disconnected); }
-      } catch (error) { json(response, error.status || 500, { error: error instanceof APIError ? error.message : 'Relay could not process this request.', ...(typeof error.script === 'string' ? { script: error.script } : {}) }); }
+      } catch (error) { json(response, error.status || 500, { error: error instanceof APIError ? error.message : 'ClickFlow could not process this request.', ...(error instanceof APIError && error.code ? { code: error.code } : {}), ...(typeof error.action === 'string' ? { action: error.action } : {}), ...(typeof error.script === 'string' ? { script: error.script } : {}) }); }
       return;
     }
     if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return; }
@@ -57,8 +58,8 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const server = createRelayServer();
   server.on('error', (error) => {
-    console.error(error.code === 'EADDRINUSE' ? 'Port is in use. Stop the existing preview server before restarting Relay.' : `Unable to start preview: ${error.message}`);
+    console.error(error.code === 'EADDRINUSE' ? 'Port is in use. Stop the existing preview server before restarting ClickFlow.' : `Unable to start preview: ${error.message}`);
     process.exitCode = 1;
   });
-  server.listen(Number(process.env.PORT || 3000), '127.0.0.1', () => console.log(`Relay preview and API: http://127.0.0.1:${server.address().port}`));
+  server.listen(Number(process.env.PORT || 3000), '127.0.0.1', () => console.log(`ClickFlow preview and API: http://127.0.0.1:${server.address().port}`));
 }

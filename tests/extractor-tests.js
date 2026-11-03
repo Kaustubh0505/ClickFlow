@@ -176,7 +176,7 @@ async function runTests() {
     }
   });
 
-  await test('Existing Relay panel extracts controls and respects its settings modal', async () => {
+  await test('Existing ClickFlow panel extracts controls and respects its settings modal', async () => {
     mount('');
     const frame = document.createElement('iframe');
     frame.style.cssText = 'width:420px;height:844px;border:0';
@@ -201,7 +201,7 @@ async function runTests() {
     mount('<h2>Example shop</h2><div class="layout wrapper redundant" data-tracking="' + 'unnecessary-data-'.repeat(100) + '"><label>Search products<input type="search"></label><button class="decorative-styles" data-analytics="search">Search</button><label><input type="checkbox" checked>In stock only</label><button disabled>Add to cart</button><svg aria-hidden="true"><path d="' + 'M0 0 L1 1 '.repeat(100) + '"></path></svg></div>');
     const rawChars = document.documentElement.outerHTML.length;
     const current = snapshot(); sample = { text: current.text, stats: current.stats, rawHTMLChars: rawChars, filteredChars: current.text.length, characterReductionPercent: Number(((1 - current.text.length / rawChars) * 100).toFixed(1)) };
-    console.groupCollapsed('[Relay DOM extractor] Filtered fixture snapshot');
+    console.groupCollapsed('[ClickFlow DOM extractor] Filtered fixture snapshot');
     console.log(current.text);
     console.log('Stats:', current.stats);
     console.log(`Character reduction: ${sample.characterReductionPercent}% (${sample.rawHTMLChars} → ${sample.filteredChars} characters)`);

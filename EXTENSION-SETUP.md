@@ -1,6 +1,6 @@
-# Run Relay with OpenRouter in Google Chrome
+# Run ClickFlow with OpenRouter in Google Chrome
 
-Relay includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks OpenRouter for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
+ClickFlow includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks OpenRouter for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
 
 ## 1. Load the extension
 
@@ -13,8 +13,8 @@ Relay includes a Manifest V3 Chrome extension and a local Node server. It captur
    /Users/kaustubhhiwanj/Documents/Codex/2026-10-29/i-x20/outputs/browser-sidepanel
    ```
 
-5. Copy the **ID** displayed on the Relay extension card. It is 32 lowercase letters.
-6. Open Chrome's extensions menu and pin Relay for easy access.
+5. Copy the **ID** displayed on the ClickFlow extension card. It is 32 lowercase letters.
+6. Open Chrome's extensions menu and pin ClickFlow for easy access.
 
 The Codex in-app browser is useful for the local fixtures, but the unpacked extension must be loaded in Google Chrome.
 
@@ -50,17 +50,17 @@ Keep this Terminal running. The extension connects specifically to `http://127.0
 ## 3. Try a search
 
 1. In **Google Chrome**, open `http://127.0.0.1:3000/demo.html`.
-2. Click the **Relay toolbar icon** while this tab is active. Its side panel opens.
-3. In Relay's composer, enter **Search for wireless headphones.**
+2. Click the **ClickFlow toolbar icon** while this tab is active. Its side panel opens.
+3. In ClickFlow's composer, enter **Search for wireless headphones.**
 4. Send the task. Each step shows **Reading page → Generating next action → Running**. Use **Stop task** to cancel.
 5. The demo should show **Searched for: wireless headphones** after the search field is filled and the Search button is clicked.
-6. For a button-only example, ask **Click the Say hello button.** The demo should show **Hello from Relay! The button received a click.**
+6. For a button-only example, ask **Click the Say hello button.** The demo should show **Hello from ClickFlow! The button received a click.**
 
 The panel retains the full command history and shows **Model reports complete** when the model judges the observed task complete. This is a model assessment, not an independent guarantee. A lost dispatch result after navigation is recorded as unconfirmed and is never automatically retried.
 
 ## 4. Use another page
 
-Open a regular HTTP/HTTPS page, click the Relay toolbar icon on that tab, and ask for a specific visible search or button action. Each request sends the original task, latest viewport-visible context and prior dispatched commands with labels, outcomes and URLs. Old DOM snapshots are not resent. Entered field values are omitted by the extractor, but text supplied in commands is retained in execution history.
+Open a regular HTTP/HTTPS page, click the ClickFlow toolbar icon on that tab, and ask for a specific visible search or button action. Each request sends the original task, latest viewport-visible context and prior dispatched commands with labels, outcomes and URLs. Old DOM snapshots are not resent. Entered field values are omitted by the extractor, but text supplied in commands is retained in execution history.
 
 Chrome's `activeTab` access is granted by the toolbar click. Same-tab navigation continues when access remains available; loss of access stops the run and requires another toolbar click. Switching tabs stops the run. Chrome internal pages, the Chrome Web Store, PDFs, and other restricted pages may reject injection.
 
@@ -74,22 +74,22 @@ OpenRouter returns one step decision, using references from the current snapshot
 {"status":"continue","action":"relay.type(\"e1\", \"wireless headphones\");","reason":""}
 ```
 
-- Exactly one command per continue response, at most 4,000 command characters. At most ten dispatched commands and eleven model calls per run.
+- Exactly one command per continue response, at most 4,000 command characters. At most ten dispatched commands and thirteen model calls per run, including up to two recovery replans.
 - Double-quoted JSON strings, with a semicolon after every statement.
 - done and blocked require an empty action. blocked requires a reason; reasons are limited to 500 characters.
 - Type replaces text in native text/search/email/url/tel inputs and textareas; at most 2,000 characters per command.
 - No loops, selectors, extra functions, comments, Markdown, arbitrary JavaScript, `eval`, or generated functions.
 - Each action is parsed and its target validated before anything is changed, including after focus handlers run.
-- Detached, hidden, disabled, readonly, or changed targets stop execution. Scripts are tied to their original snapshot, tab and Chrome document ID.
+- Commands are tied to the captured snapshot, tab and Chrome document ID. Unknown references, detached/changed targets and pre-dispatch document changes can trigger up to two fresh-DOM replans. Rejected actions are not recorded as completed. Disabled/readonly controls cannot be operated.
 - After each dispatch, wait at least 500 ms and for 300 ms without DOM mutations, up to two seconds total. This does not guarantee all asynchronous work finished. Navigation may take up to 15 seconds. Each model request has a 120-second backend deadline; the extension allows 125 seconds for its response.
-- No automatic provider or command retries. Repeated commands against the same target and unchanged filtered page stop the run. Cancellation prevents further commands and aborts pending requests.
+- No automatic provider retries and no replay of dispatched or uncertain commands. Repeated dispatched commands against the same target and unchanged filtered page stop the run. Cancellation prevents further commands and aborts pending requests.
 
 DOM clicks and input/change events are synthetic. Some websites require trusted user events or have framework behavior that will need a later browser-automation layer. The runner cannot prove that a connected node still has the same server-side meaning when its visible identity is unchanged.
 
 ## Errors and troubleshooting
 
-- **Page access unavailable:** click the Relay toolbar icon on the target tab. Use a regular web page.
-- **Cannot reach Relay server:** start the updated server on port 3000.
+- **Page access unavailable:** click the ClickFlow toolbar icon on the target tab. Use a regular web page.
+- **Cannot reach ClickFlow server:** start the updated server on port 3000.
 - **Set RELAY_EXTENSION_ID:** copy the current ID from `chrome://extensions`, save `.env`, and restart the server.
 - **Origin not authorized:** the server's extension ID and the loaded extension's ID must match.
 - **OPENROUTER_API_KEY missing:** fill it in `.env`, then restart the server.
@@ -111,7 +111,7 @@ npm test
 
 For real DOM checks, open `http://127.0.0.1:3000/tests/actions.html` and click **Run action checks**. For the extractor suite, open `/tests/extractor.html` and click **Run extractor tests**. `/tests/loop.html` automatically checks fresh references after rerendering and bounded settling waits.
 
-Current loop checks are in `qa/FRESH-DOM-REVIEW.md`; older checks remain in `qa/EXTENSION-REVIEW.md`. Live OpenRouter synthetic-data decisions were verified for typing, clicking a changed reference and completion. A complete installed-Chrome-extension run remains unverified.
+Latest checks are in `qa/RELIABLE-CAPTURE-REVIEW.md`. The installed Chrome extension completed the local demo search with the live Nemotron Super VL provider, including changed references and observed result text. Live YouTube extraction includes its search controls; an authenticated YouTube search/video-opening task was not executed. Older review files describe prior verification states.
 
 ## Expanded command compatibility
 
@@ -127,13 +127,15 @@ The model now returns exactly one JSON object, such as:
 {"status":"done","action":"","reason":"The page shows search results for headphones."}
 ```
 
-Requests are `{task, snapshotId, snapshotText, history, screenshot?}`. The first request includes a JPEG data URL in screenshot; subsequent requests omit it. The backend forwards text and image content parts to OpenRouter on the first request and text alone afterward. History entries are `{command, target, outcome, url}`, with outcome dispatched or unconfirmed, limited to ten entries. The local endpoint returns `{snapshotId, status, action, reason, rawResponse}`. Backend and extension validate the step schema. Malformed JSON, extra keys in the model response, invalid statuses and unsupported or multiple commands are rejected. Both consoles log each fresh DOM and exact raw assistant response labeled by step.
+Requests are `{task, snapshotId, snapshotText, history, screenshot?, recoveryContext?}`. The first request includes a JPEG data URL in screenshot; subsequent requests omit it. The backend forwards text and image content parts to OpenRouter on the first request and text alone afterward. History entries are `{command, target, outcome, url}`, with outcome dispatched or unconfirmed, limited to ten entries. Recovery context is `{code, message, action}` for an action rejected before dispatch; it never appears as completed history. The backend derives availableReferences from real snapshot control lines and includes them in the model payload. The local endpoint returns `{snapshotId, status, action, reason, rawResponse}`. Backend and extension validate the step schema and reference membership. Invalid references return HTTP 422 with code UNKNOWN_REFERENCE; snapshots without controls return NO_CONTROLS before calling the provider. Malformed JSON, extra keys in the model response, invalid statuses and unsupported or multiple commands are rejected. Both consoles log each fresh DOM, diagnostics and exact raw assistant response labeled by step.
+
+Before generation, an empty-control snapshot triggers recapture every 500 ms for up to ten seconds. The panel shows Waiting for page controls. If no controls appear, ClickFlow stops with diagnostics and visible iframe boundaries. Recovery messages show Refreshing page context — recovery 1 of 2 (or 2 of 2). Screenshot context never supplies element references, and recovery calls do not resend the screenshot.
 
 ## Initial screenshot and Nemotron Super VL
 
-Nemotron 3.5 Super VL free is used for every step. Relay shows **Capturing screenshot** on the first step. Chrome captures only the visible webpage viewport through the existing activeTab permission. The image is resized without enlarging small images, keeping its aspect ratio and a maximum 1,280-pixel longest edge, then encoded as JPEG at 70% quality. Images over 1 MiB are rejected; API requests are limited to 2 MiB. The backend validates canonical base64 encoding, JPEG boundary markers and byte size. The provider performs image decoding.
+Nemotron 3.5 Super VL free is used for every step. ClickFlow shows **Capturing screenshot** on the first step. Chrome captures only the visible webpage viewport through the existing activeTab permission. The image is resized without enlarging small images, keeping its aspect ratio and a maximum 1,280-pixel longest edge, then encoded as JPEG at 70% quality. Images over 1 MiB are rejected; API requests are limited to 2 MiB. The backend validates canonical base64 encoding, JPEG boundary markers and byte size. The provider performs image decoding.
 
-Captured screenshots are neither persisted nor console-logged, added to history, or resent. They show all visible page content, including visible field values that the DOM extractor omits. Later observations rely on current DOM and history. Images supplement identification; actions still require current Relay references, never screenshot coordinates. If capture fails or the tab, document, URL, viewport or scroll position changes during capture/preparation, the task stops before calling the model.
+Captured screenshots are neither persisted nor console-logged, added to history, or resent. They show all visible page content, including visible field values that the DOM extractor omits. Later observations rely on current DOM and history. Images supplement identification; actions still require current ClickFlow references, never screenshot coordinates. If capture fails or the tab, document, URL, viewport or scroll position changes during capture/preparation, the task stops before calling the model.
 
 Reload the extension, restart the backend, and refresh the target page after upgrading. No additional Chrome permissions or Gemini API key are needed; the existing OpenRouter key is used. Open `/tests/screenshot.html` for real-browser JPEG preparation checks. Provider availability depends on your OpenRouter account and model routing; HTTP 404 prevents execution and should be checked against account access/model availability.
 

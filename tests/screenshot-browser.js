@@ -17,6 +17,6 @@
     check(small.naturalWidth === 320 && small.naturalHeight === 200, 'Small images are not enlarged');
     let failed = false; try { await RelayScreenshot.resize('data:image/jpeg;base64,invalid'); } catch { failed = true; }
     check(failed, 'Invalid images fail decoding');
-    document.title = 'PASS: Relay screenshot checks';
-  } catch (error) { document.querySelector('#results').textContent += `FAIL: ${error.message}`; document.title = 'FAIL: Relay screenshot checks'; }
+    document.title = 'PASS: ClickFlow screenshot checks';
+  } catch (error) { document.querySelector('#results').textContent += `FAIL: ${error.message}`; document.title = 'FAIL: ClickFlow screenshot checks'; }
 })();

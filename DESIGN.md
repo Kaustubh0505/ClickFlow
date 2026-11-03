@@ -1,4 +1,4 @@
-# Relay side panel
+# ClickFlow side panel
 
 Purpose: a focused browser automation companion for people who want to delegate browser tasks. The primary action is describing a task and reviewing a proposed plan. This milestone is UI only, with explicitly labeled preview behavior and no connection to browser data or automation services.
 
