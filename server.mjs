@@ -6,6 +6,8 @@ import { APIError, generateScript } from './llm.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js', 'relay-script.js', 'extension-client.js', 'demo.html', 'demo.js', 'tests/extractor.html', 'tests/extractor-tests.js', 'tests/actions.html', 'tests/actions-tests.js', 'page-runtime.js'].map((file) => [`/${file}`, file]));
 files.set('/', 'index.html');
+files.set('/tabs-controller.js', 'tabs-controller.js');
+for (const file of ['tests/tabs-start.html', 'tests/tabs-destination.html', 'tests/tabs-destination.js']) files.set(`/${file}`, file);
 for (const file of ['tests/editing.html', 'tests/editing-browser.js', 'tests/compose-demo.html', 'tests/compose-demo.js']) files.set(`/${file}`, file);
 for (const file of ['tests/recovery-demo.html', 'tests/recovery-demo.js']) files.set(`/${file}`, file);
 for (const file of ['tests/root-overflow.html', 'tests/root-overflow.js']) files.set(`/${file}`, file);

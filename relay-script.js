@@ -1,7 +1,7 @@
 /* Shared strict command parser. No generated JavaScript is evaluated. */
 (() => {
   'use strict';
-  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press']);
+  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press', 'switchTab', 'openTab']);
   const supportedKeys = Object.freeze(['ENTER', 'TAB', 'SHIFT+TAB', 'ESC', 'BACKSPACE', 'DELETE', 'ARROWDOWN', 'ARROWUP', 'ARROWLEFT', 'ARROWRIGHT', 'CTRL+A', 'META+A']);
   function parse(script) {
     if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty ClickFlow script of at most 4,000 characters.');
@@ -20,7 +20,13 @@
       const two = ['type', 'fill', 'selectOption', 'scroll'].includes(action);
       if (args.length !== (two ? 2 : 1)) throw new Error(`relay.${action} requires ${two ? 'two arguments' : 'one argument'}.`);
       const command = { action };
-      if (action === 'scroll') {
+      if (action === 'switchTab') {
+        if (typeof args[0] !== 'string' || !/^t[1-9]\d*$/.test(args[0])) throw new Error('Invalid current tab reference.');
+        command.tabRef = args[0];
+      } else if (action === 'openTab') {
+        command.url = safeURL(args[0]);
+        if (!command.url) throw new Error('openTab requires an HTTP(S) URL without credentials, up to 2,048 characters.');
+      } else if (action === 'scroll') {
         if (!['up', 'down'].includes(args[0]) || !Number.isInteger(args[1]) || args[1] < 100 || args[1] > 1500) throw new Error('Scroll requires up/down and an integer distance between 100 and 1500.');
         command.direction = args[0]; command.distance = args[1];
       } else if (action === 'press') {
@@ -38,7 +44,7 @@
       if (commands.length > 10) throw new Error('A script can contain at most ten commands.');
       offset = statement.lastIndex;
     }
-    if (commands.some((c, i) => (['click', 'doubleClick', 'scroll'].includes(c.action) || (c.action === 'press' && c.key === 'ENTER')) && i !== commands.length - 1)) throw new Error('Click, doubleClick, scroll and ENTER must be final: obtain a fresh snapshot afterward.');
+    if (commands.some((c, i) => (['click', 'doubleClick', 'scroll', 'switchTab', 'openTab'].includes(c.action) || (c.action === 'press' && c.key === 'ENTER')) && i !== commands.length - 1)) throw new Error('Context-changing commands must be final: obtain a fresh snapshot afterward.');
     return Object.freeze(commands);
   }
   function parseResponse(response) {
@@ -73,5 +79,20 @@
       error.code = 'UNKNOWN_REFERENCE'; throw error;
     }
   }
-  globalThis.RelayScript = Object.freeze({ references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+  function safeURL(value) {
+    if (typeof value !== 'string' || value.length > 2048 || /\s/.test(value)) return null;
+    try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.href.length <= 2048 ? url.href : null; } catch { return null; }
+  }
+  function taskURLs(task) {
+    return [...new Set((task.match(/https?:\/\/[^\s<>"']+/g) || []).map(safeURL).filter(Boolean))].slice(0, 50);
+  }
+  function validateBrowserActions(commands, context) {
+    for (const command of commands) {
+      if (!['switchTab', 'openTab'].includes(command.action)) continue;
+      if (!context.tabs?.length) throw Object.assign(new Error('Tab actions are not enabled.'), { code: 'UNSUPPORTED_ACTION' });
+      if (command.action === 'switchTab' && !context.tabs.some((tab) => tab.ref === command.tabRef)) throw Object.assign(new Error('Tab reference was not present in the current inventory.'), { code: 'UNKNOWN_TAB' });
+      if (command.action === 'openTab' && !context.navigationTargets?.includes(command.url)) throw Object.assign(new Error('URL was not supplied by the task or current captured links.'), { code: 'TAB_UNAVAILABLE' });
+    }
+  }
+  globalThis.RelayScript = Object.freeze({ safeURL, taskURLs, validateBrowserActions, references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
 })();

@@ -11,9 +11,15 @@
     const snapshot = globalThis.RelayDOM.capture();
     const snapshotId = crypto.randomUUID();
     retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false, edits: new Map() };
+    retained.navigationTargets = [];
+    for (let i = 1; i <= snapshot.stats.includedControls && retained.navigationTargets.length < 50; i++) {
+      const elementRef = `e${i}`, node = snapshot.getElement(elementRef);
+      const url = node?.localName === 'a' ? RelayScript.safeURL(node.href) : null;
+      if (url) retained.navigationTargets.push({ elementRef, url });
+    }
     console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
     console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
-    return { snapshotId, snapshotText: snapshot.text, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName || '' };
+    return { snapshotId, snapshotText: snapshot.text, navigationTargets: retained.navigationTargets, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName || '' };
   }
   function viewState(snapshotId) {
     session(snapshotId);
@@ -50,10 +56,19 @@
   function validate(snapshotId, script) {
     const run = session(snapshotId);
     const commands = globalThis.RelayScript.parse(script);
+    if (commands.some((command) => ['switchTab', 'openTab'].includes(command.action))) throw failure('UNSUPPORTED_ACTION', 'Tab actions must run through the extension controller.');
     // Resolve and validate the WHOLE batch before the first write.
     for (const command of commands) if (command.id) target(run, command);
     run.commands = commands;
     return { count: commands.length };
+  }
+  function validateNavigation(snapshotId, url) {
+    const run = session(snapshotId);
+    const link = run.navigationTargets.find((entry) => entry.url === url && run.snapshot.getElement(entry.elementRef)?.href === url);
+    if (!link) throw failure('TAB_UNAVAILABLE', 'Captured link destination changed or disappeared.');
+    try { target(run, { id: link.elementRef, action: 'waitFor' }); }
+    catch { throw failure('TAB_UNAVAILABLE', 'Captured link is no longer an available control.'); }
+    return { valid: true };
   }
   function execute(snapshotId, index) {
     const before = retained?.next;
@@ -208,5 +223,5 @@
       }, 50);
     });
   }
-  globalThis.RelayPage = Object.freeze({ capture, validate, execute, verifyEdit, logResponse, settle, viewState });
+  globalThis.RelayPage = Object.freeze({ capture, validate, validateNavigation, execute, verifyEdit, logResponse, settle, viewState });
 })();

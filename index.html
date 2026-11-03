@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="relay-script.js" defer></script>
   <script src="screenshot.js" defer></script>
+  <script src="tabs-controller.js" defer></script>
   <script src="extension-client.js" defer></script>
   <script src="app.js" defer></script>
   <script src="dom-extractor.js" defer></script>
@@ -71,6 +72,7 @@
     </div>
 
     <footer class="composer-area">
+      <div id="tab-actions" class="tab-actions" hidden><button type="button" id="enable-tab-actions" class="text-button" aria-describedby="tab-actions-status" title="Chrome labels the optional tabs permission Read your browsing history">Enable tab actions</button><span id="tab-actions-status" role="status">Tab titles and origins in this window will be sent to OpenRouter.</span></div>
       <form id="task-form" class="composer">
         <div class="context-chip" id="context-chip"><svg><use href="#i-globe"/></svg><span>Example page</span><button type="button" id="remove-context" aria-label="Remove page context"><svg><use href="#i-close"/></svg></button></div>
         <label class="sr-only" for="task-input">Describe your browser task</label>

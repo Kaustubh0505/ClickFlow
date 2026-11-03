@@ -206,11 +206,13 @@ $('#task-form').addEventListener('submit', async (event) => {
   $('#workspace').focus();
   if (extension) {
     $('#new-task').disabled = true;
+    $('#enable-tab-actions').disabled = true;
     document.querySelectorAll('.starter').forEach((button) => { button.disabled = true; });
     try { await extension.run(prompt, (state) => { execution = state; renderPlan(); updateInput(); }); }
     catch (error) { execution = { status: 'Stopped', detail: error.message, completed: [] }; renderPlan(); }
     finally {
       $('#new-task').disabled = false;
+      $('#enable-tab-actions').disabled = false;
       document.querySelectorAll('.starter').forEach((button) => { button.disabled = false; });
       updateInput();
     }
@@ -238,12 +240,32 @@ updateInput(); updateCount();
 
 if (extension) {
   document.body.classList.add('extension-mode');
+  $('#tab-actions').hidden = false;
+  async function refreshTabActions() {
+    const enabled = await RelayTabs.enabled();
+    $('#enable-tab-actions').textContent = enabled ? 'Disable tab actions' : 'Enable tab actions';
+    $('#enable-tab-actions').setAttribute('aria-pressed', String(enabled));
+  }
+  $('#enable-tab-actions').addEventListener('click', async () => {
+    if (extension.busy) return;
+    const button = $('#enable-tab-actions');
+    button.disabled = true;
+    try {
+      // Call request synchronously from this click, preserving Chrome's user gesture.
+      if (button.getAttribute('aria-pressed') === 'true') RelayTabs.disable();
+      else if (!(await RelayTabs.enable())) notify('Permission denied. Single-tab mode remains available.');
+      await refreshTabActions();
+    } catch (error) { notify(error.message); }
+    finally { button.disabled = false; }
+  });
+  chrome.permissions.onRemoved.addListener(refreshTabActions);
+  refreshTabActions();
   $('.preview-badge').textContent = 'Nemotron';
   $('.preview-mode').lastChild.textContent = 'Auto execute';
   $('#send-button').setAttribute('aria-label', 'Run task');
   $('#send-button').title = 'Run task';
   $('#plan-view').setAttribute('aria-live', 'polite');
-  $('.footer-meta').replaceChildren(element('span', '', 'Nemotron · One script per task'));
+  $('.footer-meta').replaceChildren(element('span', '', 'Nemotron · One action per step'));
   $('.settings-info p').textContent = 'Nemotron via OpenRouter generates up to ten supported ClickFlow commands. Commands execute automatically on the active page. Your API key stays in the local server.';
   $('.context-label').textContent = 'Active tab';
   $('#context-toggle').hidden = true;

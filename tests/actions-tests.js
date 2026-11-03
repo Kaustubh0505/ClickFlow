@@ -78,6 +78,21 @@ document.querySelector('#run').addEventListener('click', () => {
     try { rejects(() => RelayPage.validate(run.snapshotId, `relay.click("${run.id('Search')}");`)); }
     finally { history.replaceState(null, '', old); }
   });
+  test('Tab commands never execute through the page runtime', () => {
+    const run = setup();
+    rejects(() => RelayPage.validate(run.snapshotId, 'relay.switchTab("t2");'));
+    rejects(() => RelayPage.validate(run.snapshotId, 'relay.openTab("https://example.com/");'));
+  });
+  test('Captured links retain provenance and reject changed, hidden or detached destinations', () => {
+    for (const mutate of [node => { node.href = 'https://changed.test/'; }, node => { node.hidden = true; }, node => node.remove()]) {
+      fixture.innerHTML = '<a href="https://destination.test/">Destination</a>';
+      const run = RelayPage.capture();
+      assert(run.navigationTargets.some(entry => entry.url === 'https://destination.test/'), 'Missing captured link');
+      assert(RelayPage.validateNavigation(run.snapshotId, 'https://destination.test/').valid, 'Valid link rejected');
+      mutate(fixture.querySelector('a'));
+      rejects(() => RelayPage.validateNavigation(run.snapshotId, 'https://destination.test/'));
+    }
+  });
   const list = document.querySelector('#results'); list.replaceChildren();
   for (const result of results) { const item = document.createElement('li'); item.className = result.pass ? 'pass' : 'fail'; item.textContent = `${result.pass ? 'PASS' : 'FAIL'}: ${result.name}${result.error ? ': ' + result.error : ''}`; list.append(item); }
   document.querySelector('#summary').textContent = `${results.filter((item) => item.pass).length}/${results.length} action checks passed`;

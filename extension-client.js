@@ -11,19 +11,30 @@
     if (busy) throw new Error('A task is already running.');
     busy = true;
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
-    let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext;
-    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS', 'UNSUPPORTED_ACTION']);
+    let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext, contextChange, browserTabs, pinnedWindowId;
+    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS', 'UNSUPPORTED_ACTION', 'UNKNOWN_TAB', 'TAB_UNAVAILABLE']);
     const cancel = (reason) => { stopReason = reason; controller.abort(); };
     stopRun = () => cancel('Stopped by user.');
-    const activated = () => cancel('Target tab changed. Task stopped.');
+    const activated = (info) => { if (!browserTabs?.acceptsActivation(info)) cancel('Target tab changed. Task stopped.'); };
     const removed = (id) => { if (id === tab?.id) cancel('Target tab closed.'); };
+    const focused = (id) => { if (id >= 0 && pinnedWindowId != null && id !== pinnedWindowId) cancel('Target window changed. Task stopped.'); };
+    const detached = (id) => { if (id === tab?.id) cancel('Target tab moved to another window.'); };
+    const permissionRemoved = (value) => { if (browserTabs && value.permissions?.includes('tabs')) { RelayTabs.disable(); cancel('Tab permission was revoked.'); } };
+    const closedPanel = () => cancel('Panel closed. Task stopped.');
     const send = (status, detail = '', running = true) => {
       lastState = { status, detail, step, script, completed: [...completed], pending, running, recoveryReason: recoveryContext?.message || '', recoveryAttempts: [...recoveryAttempts] };
       onProgress(lastState);
     };
+    const currentRunTab = async () => {
+      if (pinnedWindowId == null) return activeTab();
+      const [active] = await chrome.tabs.query({ windowId: pinnedWindowId, active: true });
+      if (active?.status === 'loading' && !/^https?:\/\//.test(active.url || '') && /^https?:\/\//.test(active.pendingUrl || '')) return { ...active, url: active.pendingUrl };
+      if (!active || active.incognito || !/^https?:\/\//.test(active.url || '')) throw new Error('Target page is unavailable or restricted.');
+      return active;
+    };
     const ensureActive = async () => {
       if (controller.signal.aborted) throw new Error(stopReason);
-      if ((await activeTab()).id !== tab.id) throw new Error('Target tab changed. Task stopped.');
+      if ((await currentRunTab()).id !== tab.id) throw new Error('Target tab changed. Task stopped.');
       if (controller.signal.aborted) throw new Error(stopReason);
     };
     const pause = (ms) => new Promise((resolve, reject) => {
@@ -36,16 +47,22 @@
       const deadline = Date.now() + 15000;
       while (true) {
         await ensureActive();
-        const current = await activeTab();
+        const current = await currentRunTab();
         if (current.status !== 'loading') return;
         if (Date.now() >= deadline) throw new Error('Page navigation did not finish within 15 seconds.');
         await pause(100);
       }
     };
     const inject = async () => {
-      await ready();
-      try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dom-extractor.js', 'relay-script.js', 'page-runtime.js'] }); }
-      catch { throw new Error('Page access is unavailable. Click the ClickFlow toolbar icon on this tab, then start again.'); }
+      while (true) {
+        await ready();
+        try { await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dom-extractor.js', 'relay-script.js', 'page-runtime.js'] }); break; }
+        catch {
+          if (!browserTabs || !contextChange) throw new Error('Page access is unavailable. Click the ClickFlow toolbar icon on this tab, then start again.');
+          send('Awaiting page access', 'Click ClickFlow’s toolbar icon on this destination tab to authorize it and resume.');
+          await browserTabs.waitForAccess();
+        }
+      }
       await ensureActive();
     };
     const capture = (settle = true) => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async (step, settle) => {
@@ -53,7 +70,12 @@
     }, args: [step, settle] });
     try {
       tab = await activeTab();
+      if (tab.incognito) throw new Error('Incognito tabs are not supported.');
+      pinnedWindowId = tab.windowId;
+      if (globalThis.RelayTabs && await RelayTabs.enabled()) browserTabs = RelayTabs.create({ tab, task, signal: controller.signal });
       chrome.tabs.onActivated.addListener(activated); chrome.tabs.onRemoved.addListener(removed);
+      chrome.tabs.onDetached?.addListener(detached); chrome.windows?.onFocusChanged?.addListener(focused);
+      chrome.permissions?.onRemoved?.addListener(permissionRemoved); globalThis.addEventListener?.('pagehide', closedPanel);
       for (step = 1; step <= 13; step++) {
         script = ''; pending = null;
         send('Reading page');
@@ -65,14 +87,16 @@
           await inject(); [captured] = await capture();
         }
         await ensureActive();
+        let tabContext = browserTabs ? await browserTabs.snapshot(captured?.result?.navigationTargets || []) : {};
         const controlDeadline = Date.now() + 10000;
-        while (captured?.result && !RelayScript.references(captured.result.snapshotText).length) {
+        while (captured?.result && !RelayScript.references(captured.result.snapshotText).length && !(tabContext.tabs?.length > 1 || tabContext.navigationTargets?.length)) {
           send('Waiting for page controls', 'No usable controls yet; observing for up to 10 seconds.');
           if (Date.now() >= controlDeadline) {
             console.log('[ClickFlow] DOM diagnostics:', captured.result.stats);
             throw new Error(`No usable controls detected. Diagnostics: ${JSON.stringify(captured.result.stats || {})}. ${captured.result.snapshotText}`);
           }
           await pause(500); await ensureActive(); await inject(); [captured] = await capture(false);
+          tabContext = browserTabs ? await browserTabs.snapshot(captured?.result?.navigationTargets || []) : {};
         }
         const snapshot = captured?.result, documentId = captured?.documentId;
         if (!snapshot?.snapshotId || !documentId) throw new Error('Unable to capture this page.');
@@ -98,13 +122,13 @@
         console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n${snapshot.snapshotText}`);
         console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
         let screenshot;
-        if (step === 1 || recoveryContext) {
-          send(recoveryContext ? `Capturing recovery screenshot — attempt ${recoveries} of 2` : 'Capturing screenshot', recoveryContext?.message || '');
+        if (step === 1 || recoveryContext || contextChange) {
+          send(recoveryContext ? `Capturing recovery screenshot — attempt ${recoveries} of 2` : contextChange ? 'Capturing destination screenshot' : 'Capturing screenshot', recoveryContext?.message || '');
           try {
             const before = await invoke('viewState', [snapshot.snapshotId]);
             if (JSON.stringify(before) !== JSON.stringify(snapshot.viewState)) throw new Error('Page viewport changed after DOM capture.');
             await ensureActive();
-            const current = await activeTab();
+            const current = await currentRunTab();
             const source = await chrome.tabs.captureVisibleTab(current.windowId, { format: 'jpeg', quality: 70 });
             await ensureActive();
             const after = await invoke('viewState', [snapshot.snapshotId]);
@@ -112,7 +136,11 @@
             screenshot = await RelayScreenshot.resize(source);
             await ensureActive();
             if (JSON.stringify(after) !== JSON.stringify(await invoke('viewState', [snapshot.snapshotId]))) throw new Error('Page viewport changed during image preparation.');
-          } catch (error) { throw new Error(`Screenshot capture failed: ${error.message} No model request was sent.`); }
+          } catch (error) {
+            const accessRequired = /activeTab|<all_urls>|Cannot access contents|Missing host permission/i.test(error.message);
+            if (accessRequired && browserTabs && contextChange) throw Object.assign(new Error('Click ClickFlow’s toolbar icon on this destination to authorize viewport capture.'), { code: 'PAGE_ACCESS_REQUIRED' });
+            throw new Error(`Screenshot capture failed: ${error.message}${accessRequired ? ' Click ClickFlow’s toolbar icon on this exact tab, then start again.' : ''} No model request was sent.`);
+          }
         }
         send(recoveryContext ? 'Replanning' : 'Generating next action', recoveryContext?.message || '');
         const requestController = new AbortController();
@@ -122,13 +150,14 @@
         let body, response;
         try {
           response = await fetch('http://127.0.0.1:3000/api/llm/script', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, history, ...(recoveryContext ? { recoveryContext } : {}), ...(screenshot ? { screenshot } : {}) }), signal: requestController.signal });
+            body: JSON.stringify({ task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(recoveryContext ? { recoveryContext } : {}), ...(screenshot ? { screenshot } : {}) }), signal: requestController.signal });
           body = await response.json();
         } catch {
           if (controller.signal.aborted) throw new Error(stopReason);
           throw new Error(requestController.signal.aborted ? 'OpenRouter request timed out.' : 'Cannot read the ClickFlow server response. Check the server on port 3000.');
         } finally { screenshot = undefined; clearTimeout(timeout); controller.signal.removeEventListener('abort', abortRequest); }
         await ensureActive();
+        contextChange = undefined;
         const raw = body.rawResponse ?? body.script ?? body.error ?? '(empty response)';
         console.log(`[ClickFlow step ${step}] Raw LLM response:\n${raw}`);
         if (!response.ok) {
@@ -145,6 +174,32 @@
         if (history.length >= 10) throw new Error('Reached the limit of 10 dispatched commands.');
         const command = decision.commands[0];
         RelayScript.validateReferences(decision.commands, snapshot.snapshotText);
+        RelayScript.validateBrowserActions(decision.commands, tabContext);
+        if (['switchTab', 'openTab'].includes(command.action)) {
+          await invoke('viewState', [snapshot.snapshotId]);
+          const browserKey = JSON.stringify([browserTabs.identity(command), snapshot.snapshotText.replace(/^\[e\d+\] /gm, '')]);
+          if (seen.has(browserKey)) throw Object.assign(new Error('Repeated tab action on the same unchanged page.'), { code: 'NO_PROGRESS' });
+          const descriptor = tabContext.tabs?.find((item) => item.ref === command.tabRef);
+          const entry = { command: script, target: (descriptor?.title || command.url || 'Destination tab').slice(0, 500), outcome: 'dispatched', url: descriptor?.origin || command.url };
+          send(command.action === 'switchTab' ? 'Switching tab' : 'Opening tab');
+          try {
+            const result = await browserTabs.execute(command, (url) => invoke('validateNavigation', [snapshot.snapshotId, url]));
+            tab = result.tab;
+            entry.target = (tab.title || new URL(tab.url).hostname).slice(0, 500);
+            entry.url = tab.url;
+          } catch (error) {
+            if (error.dispatched) {
+              entry.outcome = 'unconfirmed'; history.push(entry); completed.push({ ...command, ...entry });
+              throw Object.assign(new Error(`Tab action may have partially completed${error.createdId != null ? ' (the new tab was created)' : ''}. No automatic replay. ${error.message}`), { dispatched: true });
+            }
+            throw error;
+          }
+          history.push(entry); completed.push({ ...command, ...entry });
+          seen.add(browserKey);
+          recoveryContext = undefined; contextChange = command.action;
+          send('Reading destination page');
+          continue;
+        }
         const label = command.id ? snapshot.snapshotText.split('\n').find((line) => line.startsWith(`[${command.id}] `))?.replace(/^\[e\d+\] /, '') : snapshot.focusedTarget || 'page';
         const normalizedPage = snapshot.snapshotText.replace(/^\[e\d+\] /gm, '');
         const key = JSON.stringify([snapshot.url, normalizedPage, { ...command, id: undefined }, label]);
@@ -183,6 +238,13 @@
         send('Running', `Step ${step} ${entry.outcome === 'unconfirmed' ? 'outcome unconfirmed after navigation' : 'dispatched'}`);
         } catch (error) {
           await ensureActive();
+          if (error.code === 'PAGE_ACCESS_REQUIRED' && browserTabs && contextChange) {
+            send('Awaiting page access', error.message);
+            await browserTabs.waitForAccess();
+            // No model call was made: recapture the destination without using a step or recovery.
+            step--;
+            continue;
+          }
           if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < 2 && step < 13) {
             recoveries++;
             recoveryContext = { code: error.code, message: error.message.slice(0, 500), action: script.slice(0, 4000) };
@@ -198,10 +260,12 @@
         }
       }
       throw new Error('Reached the limit of 13 model calls.');
-    } catch (error) { send('Stopped', error.message); }
+    } catch (error) { send('Stopped', controller.signal.aborted ? stopReason : error.message); }
     finally {
       busy = false; stopRun = null;
       chrome.tabs.onActivated.removeListener(activated); chrome.tabs.onRemoved.removeListener(removed);
+      chrome.tabs.onDetached?.removeListener(detached); chrome.windows?.onFocusChanged?.removeListener(focused);
+      chrome.permissions?.onRemoved?.removeListener(permissionRemoved); globalThis.removeEventListener?.('pagehide', closedPanel);
       if (lastState) onProgress({ ...lastState, running: false });
     }
   }
