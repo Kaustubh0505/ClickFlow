@@ -10,15 +10,15 @@
   async function run(task, onProgress) {
     if (busy) throw new Error('A task is already running.');
     busy = true;
-    const completed = [], history = [], seen = new Set(), controller = new AbortController();
+    const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext;
-    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED']);
+    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS']);
     const cancel = (reason) => { stopReason = reason; controller.abort(); };
     stopRun = () => cancel('Stopped by user.');
     const activated = () => cancel('Target tab changed. Task stopped.');
     const removed = (id) => { if (id === tab?.id) cancel('Target tab closed.'); };
     const send = (status, detail = '', running = true) => {
-      lastState = { status, detail, step, script, completed: [...completed], pending, running };
+      lastState = { status, detail, step, script, completed: [...completed], pending, running, recoveryReason: recoveryContext?.message || '', recoveryAttempts: [...recoveryAttempts] };
       onProgress(lastState);
     };
     const ensureActive = async () => {
@@ -98,8 +98,8 @@
         console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n${snapshot.snapshotText}`);
         console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
         let screenshot;
-        if (step === 1) {
-          send('Capturing screenshot');
+        if (step === 1 || recoveryContext) {
+          send(recoveryContext ? `Capturing recovery screenshot — attempt ${recoveries} of 2` : 'Capturing screenshot', recoveryContext?.message || '');
           try {
             const before = await invoke('viewState', [snapshot.snapshotId]);
             if (JSON.stringify(before) !== JSON.stringify(snapshot.viewState)) throw new Error('Page viewport changed after DOM capture.');
@@ -114,7 +114,7 @@
             if (JSON.stringify(after) !== JSON.stringify(await invoke('viewState', [snapshot.snapshotId]))) throw new Error('Page viewport changed during image preparation.');
           } catch (error) { throw new Error(`Screenshot capture failed: ${error.message} No model request was sent.`); }
         }
-        send('Generating next action');
+        send(recoveryContext ? 'Replanning' : 'Generating next action', recoveryContext?.message || '');
         const requestController = new AbortController();
         const abortRequest = () => requestController.abort();
         controller.signal.addEventListener('abort', abortRequest, { once: true });
@@ -141,14 +141,14 @@
         const decision = RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason });
         script = decision.action;
         if (decision.status === 'done') { send('Model reports complete', decision.reason); return; }
-        if (decision.status === 'blocked') { send('Blocked', decision.reason); return; }
+        if (decision.status === 'blocked') throw Object.assign(new Error(decision.reason), { code: 'MODEL_BLOCKED' });
         if (history.length >= 10) throw new Error('Reached the limit of 10 dispatched commands.');
         const command = decision.commands[0];
         RelayScript.validateReferences(decision.commands, snapshot.snapshotText);
         const label = command.id ? snapshot.snapshotText.split('\n').find((line) => line.startsWith(`[${command.id}] `))?.replace(/^\[e\d+\] /, '') : snapshot.focusedTarget || 'page';
         const normalizedPage = snapshot.snapshotText.replace(/^\[e\d+\] /gm, '');
         const key = JSON.stringify([snapshot.url, normalizedPage, { ...command, id: undefined }, label]);
-        if (seen.has(key)) throw new Error('Repeated action on the same target and unchanged page. Task stopped.');
+        if (seen.has(key)) throw Object.assign(new Error('Repeated action on the same target and unchanged page.'), { code: 'NO_PROGRESS' });
         await invoke('validate', [snapshot.snapshotId, script]);
         pending = command; send('Running', `Dispatching step ${step}`);
         const entry = { command: script, target: (label || 'unknown target').slice(0, 500), outcome: 'dispatched', url: snapshot.url || tab.url };
@@ -170,10 +170,14 @@
           if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < 2 && step < 13) {
             recoveries++;
             recoveryContext = { code: error.code, message: error.message.slice(0, 500), action: script.slice(0, 4000) };
+            recoveryAttempts.push({ ...recoveryContext, attempt: recoveries });
             send(`Refreshing page context — recovery ${recoveries} of 2`, error.message);
             continue;
           }
-          if (recoverable.has(error.code) && recoveries >= 2) throw new Error(`Recovery limit reached after two replans: ${error.message}`);
+          if (recoverable.has(error.code) && recoveries >= 2) {
+            if (error.code === 'MODEL_BLOCKED') { send('Blocked', `Recovery limit reached after two replans: ${error.message}`); return; }
+            throw new Error(`Recovery limit reached after two replans: ${error.message}`);
+          }
           throw error;
         }
       }

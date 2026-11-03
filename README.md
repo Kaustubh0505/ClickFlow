@@ -22,7 +22,7 @@ Open `http://127.0.0.1:3000`. The localhost panel is a UI preview; active-tab au
 
 The server loads optional `.env` configuration: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (default `nvidia/nemotron-3.5-super-vl:free`), and `RELAY_EXTENSION_ID`. Copy `.env.example` to `.env` to configure it. A populated `.env` must not be shared or packaged with the extension.
 
-The first request of each task also includes an in-memory JPEG of the visible webpage viewport. Later requests contain only updated DOM and execution history. Screenshots are resized to a maximum 1,280-pixel longest edge and limited to 1 MiB; ClickFlow does not log or save captured images. Screenshot capture failure or a tab/document/viewport/scroll change stops the task before generation. Use a vision-capable model for the first request.
+The first request of each task also includes an in-memory JPEG of the visible webpage viewport. Ordinary continuation requests contain updated DOM and execution history; each of up to two recovery attempts also includes a fresh current screenshot and failure context. Screenshots are resized to a maximum 1,280-pixel longest edge and limited to 1 MiB; ClickFlow does not log or save captured images. Screenshot capture failure or a tab/document/viewport/scroll change stops the task before generation. Use a vision-capable model for initial and recovery requests. There are at most three screenshot captures per task: one initial and two recovery captures.
 
 ## Demo and checks
 

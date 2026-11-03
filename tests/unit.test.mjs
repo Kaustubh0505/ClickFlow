@@ -120,7 +120,7 @@ test('Unknown references and empty snapshots are rejected by the backend', async
   await assert.rejects(generateScript({ ...request, snapshotText: 'page "Empty"' }, { apiKey: 'fixture', fetchImpl: async () => { calls++; } }), (error) => error.code === 'NO_CONTROLS');
   assert.equal(calls, 0);
 });
-test('Recovery uses new snapshots, no screenshot, and no fabricated completed history', async () => {
+test('Recovery uses fresh DOM and screenshots without fabricating completed history', async () => {
   for (const scenario of ['unknown-once', 'backend-unknown', 'detached', 'execute-stale', 'model-navigation']) {
     const { run, requests, progress, executed } = await bridge(scenario);
     await run('search', (state) => progress.push(state));
@@ -128,7 +128,9 @@ test('Recovery uses new snapshots, no screenshot, and no fabricated completed hi
     assert.equal(executed.length, 2, scenario);
     assert.equal(requests[1].history.length, 0, scenario);
     assert.ok(requests[1].recoveryContext, scenario);
-    assert.equal(requests[1].screenshot, undefined, scenario);
+    assert.ok(requests[1].screenshot?.startsWith('data:image/jpeg;base64,'), scenario);
+    assert.notEqual(requests[0].screenshot, requests[1].screenshot, scenario);
+    assert.ok(requests.slice(2).every((entry) => !entry.screenshot), scenario);
     assert.notEqual(requests[0].snapshotId, requests[1].snapshotId);
   }
 });
@@ -143,6 +145,54 @@ test('Recovery limits and consumed commands never replay actions', async () => {
   const capped = await bridge('limit-with-recovery');
   await capped.run('search', (state) => capped.progress.push(state));
   assert.equal(capped.requests.length, 13); assert.equal(capped.executed.length, 10);
+  assert.equal(capped.screenshots, 3);
+});
+test('Visual recovery shares its budget across blocked, stale and no-progress failures', async () => {
+  for (const scenario of ['blocked-once', 'mixed', 'repeat-once']) {
+    const context = await bridge(scenario);
+    await context.run('search', (state) => context.progress.push(state));
+    assert.equal(context.progress.at(-1).status, 'Model reports complete', scenario);
+    assert.ok(context.requests.every((entry) => entry.task === 'search'));
+    assert.equal(context.screenshots, scenario === 'mixed' ? 3 : 2);
+    const recoveryRequests = context.requests.filter((entry) => entry.recoveryContext);
+    assert.ok(recoveryRequests.every((entry) => entry.screenshot && entry.snapshotId !== context.requests[0].snapshotId));
+    assert.equal(context.progress.at(-1).recoveryAttempts.length, recoveryRequests.length);
+    if (scenario === 'mixed') assert.deepEqual(recoveryRequests.map((entry) => entry.recoveryContext.code), ['UNKNOWN_REFERENCE', 'MODEL_BLOCKED']);
+    if (scenario === 'repeat-once') {
+      assert.equal(recoveryRequests[0].recoveryContext.code, 'NO_PROGRESS');
+      assert.equal(recoveryRequests[0].history.length, 2);
+      assert.equal(context.executed.length, 3);
+    }
+  }
+  const blocked = await bridge('blocked');
+  await blocked.run('search', (state) => blocked.progress.push(state));
+  assert.equal(blocked.requests.length, 3); assert.equal(blocked.screenshots, 3); assert.equal(blocked.executed.length, 0);
+  assert.equal(blocked.progress.at(-1).status, 'Blocked'); assert.match(blocked.progress.at(-1).detail, /Recovery limit/);
+});
+test('Visual recovery stops if capture changes, access fails, provider fails or user cancels', async () => {
+  for (const scenario of ['recovery-capture-failure', 'recovery-access', 'recovery-scroll', 'recovery-document', 'recovery-tab', 'recovery-cancel', 'recovery-provider-error']) {
+    const context = await bridge(scenario);
+    await context.run('search', (state) => context.progress.push(state));
+    assert.equal(context.executed.length, 0, scenario);
+    assert.equal(context.requests.length, scenario === 'recovery-provider-error' ? 2 : 1, scenario);
+    assert.equal(context.progress.at(-1).status, 'Stopped', scenario);
+  }
+});
+test('Backend accepts visual recovery with history, requires an image and rejects invalid recovery codes', async () => {
+  const recoveryContext = { code: 'MODEL_BLOCKED', message: 'Could not locate the result', action: '' };
+  const history = [{ command: 'relay.click("e2");', target: 'Search', outcome: 'unconfirmed', url: 'https://example.com' }];
+  const screenshot = 'data:image/jpeg;base64,/9j/2Q==';
+  await generateScript({ ...request, history, recoveryContext, screenshot }, { apiKey: 'fixture', fetchImpl: async (_url, options) => {
+    const content = JSON.parse(options.body).messages[1].content;
+    const payload = JSON.parse(content[0].text);
+    assert.deepEqual(payload.executionHistory, history); assert.deepEqual(payload.recoveryContext, recoveryContext);
+    assert.equal(content[1].image_url.url, screenshot);
+    return result('relay.click("e1");');
+  } });
+  assert.throws(() => validateRequest({ ...request, recoveryContext }), /fresh screenshot/);
+  for (const code of ['NETWORK_ERROR', 'USER_CANCELLED', 'NOT_A_CODE']) assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, code } }), /Invalid recovery/);
+  assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, extra: true } }), /Invalid recovery/);
+  assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, message: '' } }), /Invalid recovery/);
 });
 test('Empty control readiness waits without calling the model, supports cancellation and late controls', async () => {
   for (const scenario of ['empty', 'empty-cancel', 'delayed']) {
@@ -209,20 +259,29 @@ test('Extension continues with unconfirmed history when a click loses its docume
 });
 async function bridge(scenario) {
   const progress = [], injections = [], executed = [], requests = [];
-  let captures = 0, documentId = 'document-1', api;
+  let captures = 0, screenshots = 0, documentId = 'document-1', api;
   let tab = { id: 7, url: 'https://example.com', title: 'Fixture' };
   if (scenario === 'loading-timeout') tab.status = 'loading';
   const event = () => ({ addListener() {}, removeListener() {} });
   const view = { url: tab.url, width: 1000, height: 800, x: 0, y: 0 };
-  const sandbox = { AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async () => 'data:image/jpeg;base64,/9j/2Q==' }, chrome: {
+  const sandbox = { AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async (source) => source }, chrome: {
     runtime: { id: 'a'.repeat(32) }, tabs: { query: async () => [tab], captureVisibleTab: async () => {
+      screenshots++;
+      if (scenario?.startsWith('recovery-') && screenshots === 2) {
+        if (scenario === 'recovery-capture-failure') throw new Error('Recovery image unavailable');
+        if (scenario === 'recovery-access') throw new Error('Page access unavailable');
+        if (scenario === 'recovery-scroll') view.y += 50;
+        if (scenario === 'recovery-document') documentId = 'new-document';
+        if (scenario === 'recovery-tab') tab = { ...tab, id: 8 };
+        if (scenario === 'recovery-cancel') api.stop();
+      }
       if (scenario === 'capture-failure') throw new Error('Capture unavailable');
       if (scenario === 'capture-tab') tab = { ...tab, id: 8 };
       if (scenario === 'capture-document') documentId = 'document-2';
       if (scenario === 'capture-scroll') view.y = 20;
       if (scenario === 'capture-viewport') view.width = 800;
       if (scenario === 'capture-url') view.url = 'https://example.com/changed';
-      return 'data:image/jpeg;base64,/9j/2Q==';
+      return 'data:image/jpeg;base64,' + Buffer.from([255, 216, screenshots, 255, 217]).toString('base64');
     }, onActivated: event(), onRemoved: event(), onUpdated: event() },
     scripting: { executeScript: async (injection) => {
       injections.push(injection);
@@ -256,6 +315,7 @@ async function bridge(scenario) {
     if (scenario === 'switch') tab = { ...tab, id: 8 };
     if (scenario === 'cancel') api.stop();
     if (scenario === 'provider-error') return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
+    if (scenario === 'recovery-provider-error' && sent.recoveryContext) return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
     let action = sent.history.length === 0 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
     let status = sent.history.length >= 2 ? 'done' : 'continue';
     if ((scenario === 'unknown-once' && requests.length === 1) || scenario === 'unknown-always') action = 'relay.click("e99");';
@@ -265,6 +325,14 @@ async function bridge(scenario) {
     if (scenario === 'invalid') action = 'alert(1);';
     if (scenario === 'multiple') action += 'relay.click("e3");';
     if (scenario === 'blocked') status = 'blocked';
+    if ((['blocked-once', 'recovery-provider-error'].includes(scenario) || scenario?.startsWith('recovery-')) && requests.length === 1) status = 'blocked';
+    if (scenario === 'mixed' && requests.length === 1) action = 'relay.click("e99");';
+    if (scenario === 'mixed' && requests.length === 2) status = 'blocked';
+    if (scenario === 'repeat-once') {
+      if (requests.length <= 2) action = 'relay.click("e1");';
+      if (requests.length === 3) { action = 'relay.click("e1");'; status = 'continue'; }
+      if (requests.length === 4) { action = 'relay.click("e3");'; status = 'continue'; }
+    }
     const decision = { status, action: status === 'continue' ? action : '', reason: status === 'blocked' ? 'Unavailable' : '' };
     return { ok: true, json: async () => ({ snapshotId: sent.snapshotId, ...decision, rawResponse: JSON.stringify(decision) }) };
   } };
@@ -278,7 +346,7 @@ async function bridge(scenario) {
   vm.runInContext(await readFile(new URL('../relay-script.js', import.meta.url), 'utf8'), sandbox);
   vm.runInContext(await readFile(new URL('../extension-client.js', import.meta.url), 'utf8'), sandbox);
   api = sandbox.RelayExtension;
-  return { run: api.run, progress, injections, executed, requests };
+  return { run: api.run, progress, injections, executed, requests, get screenshots() { return screenshots; } };
 }
 
 test('Expanded commands accept ten statements, reject unsupported actions and invalid arguments', () => {

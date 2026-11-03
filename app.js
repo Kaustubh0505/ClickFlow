@@ -114,6 +114,13 @@ function renderExecution() {
   }
   const detail = element('p', 'plan-description', execution.detail || '');
   detail.setAttribute('role', 'status'); root.append(detail);
+  if (execution.recoveryReason && execution.recoveryReason !== execution.detail) root.append(element('p', 'plan-notice', `Recovery reason: ${execution.recoveryReason}`));
+  if (execution.recoveryAttempts?.length) {
+    root.append(element('h3', 'execution-label', 'Recovery attempts'));
+    const attempts = element('ol', 'execution-list');
+    for (const attempt of execution.recoveryAttempts) attempts.append(element('li', '', `Attempt ${attempt.attempt}: ${attempt.message}${attempt.action ? ` · Rejected: ${attempt.action}` : ''}`));
+    root.append(attempts);
+  }
   if (execution.script) root.append(element('pre', 'execution-script', execution.script));
   if (execution.completed?.length) {
     root.append(element('h3', 'execution-label', 'Dispatched commands'));
