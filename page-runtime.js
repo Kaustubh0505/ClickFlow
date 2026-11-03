@@ -6,12 +6,16 @@
   const controlLine = (text, id) => text.split('\n').find((line) => line.startsWith(`[${id}] `));
   // Typing is expected to change empty/filled; other role/name/state changes invalidate a target.
   const identity = (line) => line?.replace(/^\[e\d+\] /, '').replace(/\s(?:empty|filled)(?=\s|$)/g, '');
-  function capture() {
+  function capture(step = 1) {
     const snapshot = globalThis.RelayDOM.capture();
     const snapshotId = crypto.randomUUID();
     retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false };
-    console.log('[Relay] Filtered DOM snapshot:\n' + snapshot.text);
-    return { snapshotId, snapshotText: snapshot.text, stats: snapshot.stats };
+    console.log(`[Relay step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
+    return { snapshotId, snapshotText: snapshot.text, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName || '' };
+  }
+  function viewState(snapshotId) {
+    session(snapshotId);
+    return { url: location.href, width: innerWidth, height: innerHeight, x: scrollX, y: scrollY, scale: visualViewport?.scale || 1, visualX: visualViewport?.offsetLeft || 0, visualY: visualViewport?.offsetTop || 0 };
   }
   function session(snapshotId) {
     if (document.visibilityState !== 'visible') throw new Error('Target tab is no longer visible. Start a new task.');
@@ -121,8 +125,32 @@
     }
     node.dispatchEvent(new KeyboardEvent('keyup', { key: names[key], bubbles: true, composed: true }));
   }
-  function logResponse(text) {
-    console.log('[Relay] Raw LLM response:\n' + text);
+  function logResponse(text, step = 1) {
+    console.log(`[Relay step ${step}] Raw LLM response:\n` + text);
   }
-  globalThis.RelayPage = Object.freeze({ capture, validate, execute, logResponse });
+  function settle() {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      let lastMutation = start;
+      const observed = new WeakSet();
+      // Relay operates in an isolated world and inserts no page markup. Logs,
+      // snapshot registries, and observers therefore do not trigger this observer.
+      const observe = (root) => {
+        if (!observed.has(root)) {
+          observed.add(root);
+          observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+        }
+        for (const node of root.querySelectorAll('*')) if (node.shadowRoot) observe(node.shadowRoot);
+      };
+      const observer = new MutationObserver(() => { lastMutation = performance.now(); observe(document); });
+      observe(document);
+      const timer = setInterval(() => {
+        const now = performance.now();
+        if ((now - start >= 500 && now - lastMutation >= 300) || now - start >= 2000) {
+          clearInterval(timer); observer.disconnect(); resolve();
+        }
+      }, 50);
+    });
+  }
+  globalThis.RelayPage = Object.freeze({ capture, validate, execute, logResponse, settle, viewState });
 })();

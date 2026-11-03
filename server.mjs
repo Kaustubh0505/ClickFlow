@@ -6,8 +6,9 @@ import { APIError, generateScript } from './llm.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js', 'relay-script.js', 'extension-client.js', 'demo.html', 'demo.js', 'tests/extractor.html', 'tests/extractor-tests.js', 'tests/actions.html', 'tests/actions-tests.js', 'page-runtime.js'].map((file) => [`/${file}`, file]));
 files.set('/', 'index.html');
+for (const file of ['screenshot.js', 'tests/screenshot.html', 'tests/screenshot-browser.js', 'tests/loop.html', 'tests/loop-browser.js']) files.set(`/${file}`, file);
 const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
-export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-lightning:free', extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
+export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-super-vl:free', extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
   const origin = /^[a-p]{32}$/.test(extensionId || '') ? `chrome-extension://${extensionId}` : null;
   let generating = false;
   const json = (response, status, body) => { response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); };
@@ -28,15 +29,18 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
         const chunks = []; let size = 0;
         for await (const chunk of request) {
           size += chunk.length;
-          if (size > 100000) throw new APIError(413, 'Request body is too large.');
+          if (size > 2097152) throw new APIError(413, 'Request body is too large.');
           chunks.push(chunk);
         }
         let body;
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new APIError(400, 'Invalid JSON request.'); }
         if (generating) throw new APIError(429, 'Another OpenRouter request is in progress.');
         generating = true;
-        try { json(response, 200, await generateScript(body, { apiKey, model, fetchImpl })); }
-        finally { generating = false; }
+        const controller = new AbortController();
+        const disconnected = () => { if (!response.writableEnded) controller.abort(); };
+        response.once('close', disconnected);
+        try { json(response, 200, await generateScript(body, { apiKey, model, fetchImpl, signal: controller.signal })); }
+        finally { generating = false; response.removeListener('close', disconnected); }
       } catch (error) { json(response, error.status || 500, { error: error instanceof APIError ? error.message : 'Relay could not process this request.', ...(typeof error.script === 'string' ? { script: error.script } : {}) }); }
       return;
     }

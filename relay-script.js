@@ -51,5 +51,17 @@
     if (!value.action.trim()) return Object.freeze({ action: '', commands: Object.freeze([]) });
     return Object.freeze({ action: value.action, commands: parse(value.action) });
   }
-  globalThis.RelayScript = Object.freeze({ parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+  function parseDecision(response) {
+    let value = response;
+    if (typeof value === 'string') {
+      if (value.length > 32000) throw new Error('LLM response is too large.');
+      try { value = JSON.parse(value); } catch { throw new Error('Expected a JSON step decision.'); }
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'action,reason,status' || !['continue', 'done', 'blocked'].includes(value.status) || typeof value.action !== 'string' || typeof value.reason !== 'string' || value.reason.length > 500) throw new Error('Expected {status, action, reason} with a valid status and a reason of at most 500 characters.');
+    const commands = value.action ? parse(value.action) : [];
+    if (value.status === 'continue' ? commands.length !== 1 : value.action !== '') throw new Error('continue requires exactly one command; done/blocked require an empty action.');
+    if (value.status === 'blocked' && !value.reason.trim()) throw new Error('blocked requires a reason.');
+    return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands) });
+  }
+  globalThis.RelayScript = Object.freeze({ parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
 })();

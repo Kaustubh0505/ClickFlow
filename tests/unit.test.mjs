@@ -4,11 +4,11 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import '../relay-script.js';
-import { generateScript } from '../llm.mjs';
+import { generateScript, validateRequest } from '../llm.mjs';
 import { createRelayServer } from '../server.mjs';
 const parse = globalThis.RelayScript.parse;
 const request = { task: 'Search for headphones', snapshotId: 'test-snapshot', snapshotText: 'page "Shop"\n[e1] searchbox "Search" empty\n[e2] button "Search"' };
-const result = (script, finishReason = 'stop') => ({ ok: true, json: async () => ({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify({ action: script }) } }] }) });
+const result = (script, finishReason = 'stop') => ({ ok: true, json: async () => ({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify({ status: 'continue', action: script, reason: '' }) } }] }) });
 
 test('Parser accepts only supported statements and JSON string escapes', () => {
   const commands = parse(' \nrelay.type("e1", "quote \\" and newline \\n"); relay.click("e2");\n');
@@ -19,14 +19,14 @@ test('Parser rejects script injection, malformed output, limits and clicks befor
   for (const script of ['', '```js\nrelay.click("e1");\n```', 'alert(1);', 'relay.click("e1"); fetch("https://example.com");', 'relay["click"]("e1");', "relay.click('e1');", 'relay.click("e0");', 'relay.click("e1", "x");', 'relay.type("e1");', 'relay.type("e1", "\\q");', 'relay.click("e1");relay.type("e2","x");', 'relay.type("e1","x");'.repeat(11), `relay.type("e1", "${'x'.repeat(2001)}");`, ' '.repeat(4001)]) assert.throws(() => parse(script), undefined, script);
 });
 test('OpenRouter request has key only in server header and returns matching snapshot script', async () => {
-  const script = 'relay.type("e1", "headphones");relay.click("e2");';
+  const script = 'relay.type("e1", "headphones");';
   let called = 0;
   const response = await generateScript(request, { apiKey: 'fixture-key', fetchImpl: async (url, options) => {
-    called++; assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions'); assert.equal(options.headers.Authorization, 'Bearer fixture-key'); assert.equal(JSON.parse(options.body).model, 'nvidia/nemotron-3.5-lightning:free');
+    called++; assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions'); assert.equal(options.headers.Authorization, 'Bearer fixture-key'); assert.equal(JSON.parse(options.body).model, 'nvidia/nemotron-3.5-super-vl:free');
     assert.ok(!options.body.includes('fixture-key')); assert.ok(options.body.includes('Search for headphones'));
     return result(script);
   } });
-  assert.deepEqual(response, { snapshotId: request.snapshotId, action: script, rawResponse: JSON.stringify({ action: script }) }); assert.equal(called, 1);
+  assert.deepEqual(response, { snapshotId: request.snapshotId, status: 'continue', reason: '', action: script, rawResponse: JSON.stringify({ status: 'continue', action: script, reason: '' }) }); assert.equal(called, 1);
 });
 test('OpenRouter missing credentials, blocked/truncated/invalid output and HTTP failures do not execute or retry', async () => {
   await assert.rejects(generateScript(request), /OPENROUTER_API_KEY/);
@@ -41,6 +41,15 @@ test('OpenRouter aborts timed out requests without retrying', async () => {
     calls++; return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
   } }), /timed out/);
   assert.equal(calls, 1);
+});
+test('User cancellation aborts the provider request without retry', async () => {
+  const controller = new AbortController();
+  await assert.rejects(generateScript(request, { apiKey: 'fixture', signal: controller.signal, fetchImpl: async (_url, { signal }) => {
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+      controller.abort();
+    });
+  } }), /request cancelled/);
 });
 test('OpenRouter distinguishes body timeouts, malformed JSON, and interrupted responses', async () => {
   await assert.rejects(generateScript(request, { apiKey: 'fixture', timeoutMs: 5,
@@ -67,17 +76,80 @@ test('Local API enforces extension origin, methods, body validation and response
   assert.equal((await fetch(url, { method: 'OPTIONS', headers })).status, 204);
   assert.equal((await fetch(url, { method: 'POST', headers, body: '{' })).status, 400);
   assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, task: '' }) })).status, 400);
-  assert.equal((await fetch(url, { method: 'POST', headers, body: 'x'.repeat(100001) })).status, 413);
+  assert.equal((await fetch(url, { method: 'POST', headers, body: 'x'.repeat(2097153) })).status, 413);
   const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(request) });
   assert.equal(response.status, 200); assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
-  assert.deepEqual(await response.json(), { snapshotId: request.snapshotId, action: 'relay.click("e2");', rawResponse: JSON.stringify({ action: 'relay.click("e2");' }) });
+  assert.deepEqual(await response.json(), { snapshotId: request.snapshotId, status: 'continue', reason: '', action: 'relay.click("e2");', rawResponse: JSON.stringify({ status: 'continue', action: 'relay.click("e2");', reason: '' }) });
 });
 
 test('Extension orchestration pins document IDs and reports dispatched commands', async () => {
-  const { run, progress, injections } = await bridge();
+  const { run, progress, injections, requests } = await bridge();
   await run('search', (state) => progress.push(state));
-  assert.equal(progress.at(-1).status, 'Commands dispatched'); assert.equal(progress.at(-1).completed.length, 2);
-  assert.ok(injections.filter((item) => item.args).every((item) => item.target.documentIds[0] === 'document-1'));
+  assert.equal(progress.at(-1).status, 'Model reports complete'); assert.equal(progress.at(-1).completed.length, 2);
+  assert.ok(injections.filter((item) => item.target.documentIds).every((item) => item.target.documentIds[0] === 'document-1'));
+  assert.equal(requests.length, 3);
+  assert.ok(requests[0].screenshot?.startsWith('data:image/jpeg;base64,'));
+  assert.ok(requests.slice(1).every((entry) => !Object.hasOwn(entry, 'screenshot')));
+  assert.equal(requests[1].history[0].command, 'relay.type("e1", "headphones");');
+  assert.match(requests[1].snapshotText, /\[e3\] button "Search"/);
+  assert.equal(requests[2].history[1].command, 'relay.click("e3");');
+  assert.ok(requests.every((entry) => entry.task === 'search'));
+});
+test('Loop stops on blocked output, repeats, run limit, cancellation and provider failure', async () => {
+  for (const [scenario, count, message] of [['blocked', 0, /Unavailable/], ['repeat', 2, /Repeated action/], ['limit', 10, /limit of 10/], ['cancel', 0, /Stopped by user/], ['provider-error', 0, /Provider unavailable/], ['multiple', 0, /exactly one/], ['access', 0, /toolbar icon/], ['stale', 0, /changed/], ['loading-timeout', 0, /15 seconds/], ['request-timeout', 0, /timed out/]]) {
+    const { run, progress, executed, requests } = await bridge(scenario);
+    await run('search', (state) => progress.push(state));
+    assert.equal(executed.length, count, scenario);
+    assert.match(progress.at(-1).detail, message, scenario);
+    assert.equal(progress.at(-1).running, false);
+    if (scenario === 'limit') assert.equal(requests.length, 11);
+  }
+});
+test('Step envelope requires one action or an explicit terminal status', () => {
+  for (const value of [{ status: 'done', action: '', reason: 'Observed results' }, { status: 'blocked', action: '', reason: 'No target' }, { status: 'continue', action: 'relay.click("e1");', reason: '' }]) assert.equal(RelayScript.parseDecision(JSON.stringify(value)).status, value.status);
+  for (const value of [{ status: 'continue', action: '', reason: '' }, { status: 'done', action: 'relay.click("e1");', reason: '' }, { status: 'blocked', action: '', reason: '' }, { status: 'continue', action: 'relay.type("e1","x");relay.click("e2");', reason: '' }, { action: '' }]) assert.throws(() => RelayScript.parseDecision(value));
+});
+test('Screenshot capture changes and capture failures stop before any model request', async () => {
+  for (const scenario of ['capture-failure', 'capture-tab', 'capture-document', 'capture-scroll', 'capture-viewport', 'capture-url']) {
+    const { run, progress, requests, executed } = await bridge(scenario);
+    await run('search', (state) => progress.push(state));
+    assert.equal(requests.length, 0, scenario); assert.equal(executed.length, 0, scenario);
+    assert.match(progress.at(-1).detail, /Screenshot capture failed/);
+  }
+});
+test('Backend sends initial image as a multipart message and validates image boundaries', async () => {
+  const screenshot = 'data:image/jpeg;base64,/9j/2Q==';
+  await generateScript({ ...request, screenshot }, { apiKey: 'fixture', fetchImpl: async (_url, options) => {
+    const messages = JSON.parse(options.body).messages;
+    assert.equal(typeof messages[0].content, 'string');
+    assert.equal(messages[1].content[0].type, 'text');
+    assert.equal(JSON.parse(messages[1].content[0].text).pageSnapshot, request.snapshotText);
+    assert.deepEqual(messages[1].content[1], { type: 'image_url', image_url: { url: screenshot } });
+    return result('relay.click("e2");');
+  } });
+  for (const image of ['', null, 'https://example.com/image.jpg', 'data:image/png;base64,/9j/2Q==', 'data:image/jpeg;base64,xxxx', screenshot + '=', 'data:image/jpeg;base64,' + 'A'.repeat(1400000)]) assert.throws(() => validateRequest({ ...request, screenshot: image }), /Screenshot/);
+  const bytes = Buffer.alloc(1048576); bytes[0] = 255; bytes[1] = 216; bytes[bytes.length - 2] = 255; bytes[bytes.length - 1] = 217;
+  validateRequest({ ...request, screenshot: 'data:image/jpeg;base64,' + bytes.toString('base64') });
+  assert.throws(() => validateRequest({ ...request, screenshot: 'data:image/jpeg;base64,' + Buffer.concat([bytes.subarray(0, -2), Buffer.from([0, 255, 217])]).toString('base64') }), /Screenshot/);
+  assert.throws(() => validateRequest({ ...request, screenshot, history: [{ command: 'relay.click("e1");', target: 'Search', outcome: 'dispatched', url: 'https://example.com' }] }), /initial request/);
+});
+test('Screenshot resize keeps aspect ratio, JPEG quality and image size limit', async () => {
+  const canvas = { getContext: () => ({ drawImage() {} }), toDataURL: (type, quality) => { assert.equal(type, 'image/jpeg'); assert.equal(quality, 0.7); return 'data:image/jpeg;base64,/9j/2Q=='; } };
+  const sandbox = { Image: class { naturalWidth = 2560; naturalHeight = 1440; async decode() {} }, document: { createElement: () => canvas } };
+  vm.createContext(sandbox); vm.runInContext(await readFile(new URL('../screenshot.js', import.meta.url), 'utf8'), sandbox);
+  await sandbox.RelayScreenshot.resize('fixture'); assert.equal(canvas.width, 1280); assert.equal(canvas.height, 720);
+  canvas.toDataURL = () => 'data:image/jpeg;base64,' + 'A'.repeat(1398104);
+  await assert.rejects(sandbox.RelayScreenshot.resize('fixture'), /1 MiB/);
+});
+test('Backend forwards only current DOM and validated action history', async () => {
+  const history = [{ command: 'relay.type("e1","headphones");', target: 'searchbox Search', outcome: 'dispatched', url: 'https://example.com' }];
+  await generateScript({ ...request, history }, { apiKey: 'fixture', fetchImpl: async (_url, options) => {
+    const payload = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(payload.executionHistory, history); assert.equal(payload.pageSnapshot, request.snapshotText);
+    assert.equal(payload.executorCapabilities.maxCommands, 1);
+    return result('relay.click("e2");');
+  } });
+  await assert.rejects(generateScript({ ...request, history: [{}] }, { apiKey: 'fixture' }), /Invalid execution history/);
 });
 test('Extension stops on tab switches, replaced documents and invalid batches', async () => {
   for (const scenario of ['switch', 'navigate', 'invalid']) {
@@ -86,38 +158,75 @@ test('Extension stops on tab switches, replaced documents and invalid batches', 
     assert.equal(progress.at(-1).status, 'Stopped', scenario); assert.equal(executed.length, 0, scenario);
   }
 });
-test('Extension reports partial dispatch when a final click loses its document', async () => {
+test('Extension continues with unconfirmed history when a click loses its document', async () => {
   const { run, progress } = await bridge('click-navigation');
   await run('search', (state) => progress.push(state));
-  const last = progress.at(-1); assert.equal(last.status, 'Stopped'); assert.equal(last.completed.length, 1); assert.match(last.detail, /outcome is unconfirmed/);
+  const last = progress.at(-1); assert.equal(last.status, 'Model reports complete'); assert.equal(last.completed.length, 2); assert.equal(last.completed[1].outcome, 'unconfirmed');
 });
 async function bridge(scenario) {
-  const progress = [], injections = [], executed = [];
+  const progress = [], injections = [], executed = [], requests = [];
+  let captures = 0, documentId = 'document-1', api;
   let tab = { id: 7, url: 'https://example.com', title: 'Fixture' };
+  if (scenario === 'loading-timeout') tab.status = 'loading';
   const event = () => ({ addListener() {}, removeListener() {} });
-  const sandbox = { AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, chrome: {
-    runtime: { id: 'a'.repeat(32) }, tabs: { query: async () => [tab], onActivated: event(), onRemoved: event(), onUpdated: event() },
+  const view = { url: tab.url, width: 1000, height: 800, x: 0, y: 0 };
+  const sandbox = { AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async () => 'data:image/jpeg;base64,/9j/2Q==' }, chrome: {
+    runtime: { id: 'a'.repeat(32) }, tabs: { query: async () => [tab], captureVisibleTab: async () => {
+      if (scenario === 'capture-failure') throw new Error('Capture unavailable');
+      if (scenario === 'capture-tab') tab = { ...tab, id: 8 };
+      if (scenario === 'capture-document') documentId = 'document-2';
+      if (scenario === 'capture-scroll') view.y = 20;
+      if (scenario === 'capture-viewport') view.width = 800;
+      if (scenario === 'capture-url') view.url = 'https://example.com/changed';
+      return 'data:image/jpeg;base64,/9j/2Q==';
+    }, onActivated: event(), onRemoved: event(), onUpdated: event() },
     scripting: { executeScript: async (injection) => {
       injections.push(injection);
-      if (injection.files) return [];
-      if (!injection.args) return [{ documentId: 'document-1', result: { snapshotId: 'snapshot-1', snapshotText: request.snapshotText } }];
+      if (injection.files) { if (scenario === 'access') throw new Error('Access denied'); return []; }
+      if (!injection.target.documentIds) {
+        if (!injection.args) return [{ documentId, result: tab.url }];
+        captures++;
+        return [{ documentId, result: { snapshotId: `snapshot-${captures}`, viewState: { ...view }, url: tab.url, snapshotText: captures === 1 ? request.snapshotText : 'page "Shop"\n[e1] searchbox "Search" filled\n[e2] button "Clear query"\n[e3] button "Search"' } }];
+      }
       const [operation, parameters] = injection.args;
+      if (injection.target.documentIds[0] !== documentId) throw new Error('Document changed');
+      if (operation === 'viewState') return [{ result: { ok: true, value: { ...view } } }];
+      if (scenario === 'stale' && operation === 'validate') return [{ result: { ok: false, error: 'Target changed' } }];
       if (scenario === 'navigate') throw new Error('No document with id document-1');
       if (operation === 'execute') {
-        if (scenario === 'click-navigation' && parameters[1] === 1) throw new Error('Document closed');
+        if (scenario === 'click-navigation' && captures === 2) { documentId = 'document-2'; throw new Error('Document closed'); }
         executed.push(parameters[1]);
         return [{ result: { ok: true, value: { index: parameters[1], dispatched: true } } }];
       }
       return [{ result: { ok: true, value: { count: 2 } } }];
     } },
-  }, fetch: async () => {
+  }, fetch: async (_url, options) => {
+    if (scenario === 'request-timeout') return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true }));
+    const sent = JSON.parse(options.body); requests.push(sent);
     if (scenario === 'switch') tab = { ...tab, id: 8 };
-    return { ok: true, json: async () => ({ snapshotId: 'snapshot-1', action: scenario === 'invalid' ? 'alert(1);' : 'relay.type("e1", "headphones");relay.click("e2");' }) };
+    if (scenario === 'cancel') api.stop();
+    if (scenario === 'provider-error') return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
+    let action = captures === 1 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
+    let status = captures > 2 ? 'done' : 'continue';
+    if (scenario === 'repeat') { action = 'relay.click("e1");'; status = 'continue'; }
+    if (scenario === 'limit') { action = `relay.type("e1", "text ${captures}");`; status = 'continue'; }
+    if (scenario === 'invalid') action = 'alert(1);';
+    if (scenario === 'multiple') action += 'relay.click("e3");';
+    if (scenario === 'blocked') status = 'blocked';
+    const decision = { status, action: status === 'continue' ? action : '', reason: status === 'blocked' ? 'Unavailable' : '' };
+    return { ok: true, json: async () => ({ snapshotId: sent.snapshotId, ...decision, rawResponse: JSON.stringify(decision) }) };
   } };
+  if (scenario === 'loading-timeout') {
+    let now = 0;
+    sandbox.Date = class extends Date { static now() { now += 1000; return now; } };
+    sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 100 ? 0 : ms);
+  }
+  if (scenario === 'request-timeout') sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 125000 ? 5 : ms);
   vm.createContext(sandbox);
   vm.runInContext(await readFile(new URL('../relay-script.js', import.meta.url), 'utf8'), sandbox);
   vm.runInContext(await readFile(new URL('../extension-client.js', import.meta.url), 'utf8'), sandbox);
-  return { run: sandbox.RelayExtension.run, progress, injections, executed };
+  api = sandbox.RelayExtension;
+  return { run: api.run, progress, injections, executed, requests };
 }
 
 test('Expanded commands accept ten statements, reject unsupported actions and invalid arguments', () => {

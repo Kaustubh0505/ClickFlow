@@ -107,14 +107,18 @@ function planSteps(prompt) {
 function renderExecution() {
   const root = $('#plan-view'); root.replaceChildren();
   root.setAttribute('aria-label', 'Task execution');
-  root.append(element('div', 'task-bubble', currentTask.prompt), element('h2', '', execution.status));
+  root.append(element('div', 'task-bubble', currentTask.prompt), element('h2', '', `${execution.step ? `Step ${execution.step}: ` : ''}${execution.status}`));
+  if (execution.running) {
+    const stop = element('button', 'execution-stop', 'Stop task');
+    stop.type = 'button'; stop.addEventListener('click', () => extension.stop()); root.append(stop);
+  }
   const detail = element('p', 'plan-description', execution.detail || '');
   detail.setAttribute('role', 'status'); root.append(detail);
   if (execution.script) root.append(element('pre', 'execution-script', execution.script));
   if (execution.completed?.length) {
     root.append(element('h3', 'execution-label', 'Dispatched commands'));
     const list = element('ol', 'execution-list');
-    for (const command of execution.completed) list.append(element('li', '', `${command.action}(${JSON.stringify(command.id ?? command.key ?? command.direction)}) dispatched`));
+    for (const command of execution.completed) list.append(element('li', '', `${command.command || command.action} — ${command.outcome || 'dispatched'}${command.target ? ` · ${command.target}` : ''}`));
     root.append(list);
   }
   if (execution.pending) root.append(element('p', 'plan-notice', `${execution.pending.action}("${execution.pending.id}") has no confirmed dispatch result yet.`));

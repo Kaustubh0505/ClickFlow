@@ -4,7 +4,7 @@ A loadable Chrome side-panel extension, a compact DOM extractor, and a local Ope
 
 **Start here:** [Chrome and OpenRouter setup](EXTENSION-SETUP.md).
 
-The extension captures the active page, sends the filtered snapshot and your task to OpenRouter, then validates and automatically dispatches a short script containing `relay.type()` and `relay.click()` commands. It shows generation/execution progress, the generated script, dispatched commands and errors. The page remains the source of truth for whether the task succeeded.
+The extension captures the active page, sends the latest filtered snapshot, original task and execution history to OpenRouter, then validates and dispatches exactly one supported Relay command. It repeats with fresh context until the model reports done or blocked, an error occurs, the user stops, or ten commands have run. The panel retains command history; both consoles show each DOM snapshot and raw model response. The page remains the source of truth for whether the task succeeded.
 
 ## Local preview
 
@@ -16,7 +16,9 @@ npm run dev
 
 Open `http://127.0.0.1:3000`. The localhost panel is a UI preview; active-tab automation runs through the installed Chrome extension. The extension's backend connection uses port 3000. Stop an old preview before starting the updated server.
 
-The server loads optional `.env` configuration: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (default `nvidia/nemotron-3.5-lightning:free`), and `RELAY_EXTENSION_ID`. Copy `.env.example` to `.env` to configure it. A populated `.env` must not be shared or packaged with the extension.
+The server loads optional `.env` configuration: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (default `nvidia/nemotron-3.5-super-vl:free`), and `RELAY_EXTENSION_ID`. Copy `.env.example` to `.env` to configure it. A populated `.env` must not be shared or packaged with the extension.
+
+The first request of each task also includes an in-memory JPEG of the visible webpage viewport. Later requests contain only updated DOM and execution history. Screenshots are resized to a maximum 1,280-pixel longest edge and limited to 1 MiB; Relay does not log or save captured images. Screenshot capture failure or a tab/document/viewport/scroll change stops the task before generation. Use a vision-capable model for the first request.
 
 ## Demo and checks
 

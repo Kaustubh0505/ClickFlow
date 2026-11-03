@@ -1,6 +1,6 @@
 # Run Relay with OpenRouter in Google Chrome
 
-Relay now includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks OpenRouter for a short script, validates the entire script, and dispatches its commands automatically. The local preview still shows the earlier UI demonstration.
+Relay includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks OpenRouter for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
 
 ## 1. Load the extension
 
@@ -33,7 +33,7 @@ Create an API key in [OpenRouter](https://openrouter.ai/settings/keys). Open `.e
 
 ```dotenv
 OPENROUTER_API_KEY=your_actual_openrouter_api_key
-OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning:free
+OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free
 RELAY_EXTENSION_ID=the_id_copied_from_chrome
 ```
 
@@ -52,37 +52,37 @@ Keep this Terminal running. The extension connects specifically to `http://127.0
 1. In **Google Chrome**, open `http://127.0.0.1:3000/demo.html`.
 2. Click the **Relay toolbar icon** while this tab is active. Its side panel opens.
 3. In Relay's composer, enter **Search for wireless headphones.**
-4. Send the task. The panel shows **Reading page → Generating script → Running** and displays the actual generated script.
+4. Send the task. Each step shows **Reading page → Generating next action → Running**. Use **Stop task** to cancel.
 5. The demo should show **Searched for: wireless headphones** after the search field is filled and the Search button is clicked.
 6. For a button-only example, ask **Click the Say hello button.** The demo should show **Hello from Relay! The button received a click.**
 
-The panel reports **Commands dispatched**, which means the browser action methods ran. Check the page to verify the requested outcome. A final click may navigate away before its dispatch result returns; Relay reports that uncertainty instead of claiming success or retrying it.
+The panel retains the full command history and shows **Model reports complete** when the model judges the observed task complete. This is a model assessment, not an independent guarantee. A lost dispatch result after navigation is recorded as unconfirmed and is never automatically retried.
 
 ## 4. Use another page
 
-Open a regular HTTP/HTTPS page, click the Relay toolbar icon on that tab, and ask for a specific visible search or button action. The request sends your task and viewport-visible labels/context to OpenRouter. Entered field values are omitted by the extractor.
+Open a regular HTTP/HTTPS page, click the Relay toolbar icon on that tab, and ask for a specific visible search or button action. Each request sends the original task, latest viewport-visible context and prior dispatched commands with labels, outcomes and URLs. Old DOM snapshots are not resent. Entered field values are omitted by the extractor, but text supplied in commands is retained in execution history.
 
-Chrome's `activeTab` access is granted by the toolbar click. A side-panel button does not grant access to a different tab. If you switch tabs or navigate to another origin, click Relay's toolbar icon again before submitting a new task. Chrome internal pages, the Chrome Web Store, PDFs, and other restricted pages may reject injection.
+Chrome's `activeTab` access is granted by the toolbar click. Same-tab navigation continues when access remains available; loss of access stops the run and requires another toolbar click. Switching tabs stops the run. Chrome internal pages, the Chrome Web Store, PDFs, and other restricted pages may reject injection.
 
 The page must remain active while OpenRouter is generating the script and while the commands execute. The snapshot's DOM references stay in the target document's isolated content world; they are never serialized to OpenRouter.
 
 ## Script contract
 
-OpenRouter must return only these statements, using IDs from the captured snapshot:
+OpenRouter returns one step decision, using references from the current snapshot:
 
-```js
-relay.type("e1", "wireless headphones");
-relay.click("e2");
+```json
+{"status":"continue","action":"relay.type(\"e1\", \"wireless headphones\");","reason":""}
 ```
 
-- At most ten commands and 4,000 output characters.
+- Exactly one command per continue response, at most 4,000 command characters. At most ten dispatched commands and eleven model calls per run.
 - Double-quoted JSON strings, with a semicolon after every statement.
-- A click must be the final command. Multiple type commands may precede it.
+- done and blocked require an empty action. blocked requires a reason; reasons are limited to 500 characters.
 - Type replaces text in native text/search/email/url/tel inputs and textareas; at most 2,000 characters per command.
 - No loops, selectors, extra functions, comments, Markdown, arbitrary JavaScript, `eval`, or generated functions.
-- The full batch is parsed and its targets validated before anything is changed. Targets are checked again before every command, including after focus handlers run.
+- Each action is parsed and its target validated before anything is changed, including after focus handlers run.
 - Detached, hidden, disabled, readonly, or changed targets stop execution. Scripts are tied to their original snapshot, tab and Chrome document ID.
-- No automatic retries or multi-step agent loop. Submit a new task for a new snapshot.
+- After each dispatch, wait at least 500 ms and for 300 ms without DOM mutations, up to two seconds total. This does not guarantee all asynchronous work finished. Navigation may take up to 15 seconds. Each model request has a 120-second backend deadline; the extension allows 125 seconds for its response.
+- No automatic provider or command retries. Repeated commands against the same target and unchanged filtered page stop the run. Cancellation prevents further commands and aborts pending requests.
 
 DOM clicks and input/change events are synthetic. Some websites require trusted user events or have framework behavior that will need a later browser-automation layer. The runner cannot prove that a connected node still has the same server-side meaning when its visible identity is unchanged.
 
@@ -109,24 +109,32 @@ npm test
 
 `npm test` uses fixture responses and mock Chrome APIs, without calling OpenRouter. It covers parser rejection, server request/response handling, origin restriction, timeouts, tab/document changes and partial dispatch reporting.
 
-For real DOM checks, open `http://127.0.0.1:3000/tests/actions.html` and click **Run action checks**. For the extractor suite, open `/tests/extractor.html` and click **Run extractor tests**.
+For real DOM checks, open `http://127.0.0.1:3000/tests/actions.html` and click **Run action checks**. For the extractor suite, open `/tests/extractor.html` and click **Run extractor tests**. `/tests/loop.html` automatically checks fresh references after rerendering and bounded settling waits.
 
-Recorded checks are in `qa/EXTENSION-REVIEW.md`. A live OpenRouter request and a complete installed-Chrome-extension run remain unverified until an OpenRouter key and extension ID are configured.
+Current loop checks are in `qa/FRESH-DOM-REVIEW.md`; older checks remain in `qa/EXTENSION-REVIEW.md`. Live OpenRouter synthetic-data decisions were verified for typing, clicking a changed reference and completion. A complete installed-Chrome-extension run remains unverified.
 
 ## Expanded command compatibility
 
 The parser and runner also support fill, clear, doubleClick, focus, selectText, native checkbox check/uncheck, native selectOption, synthetic hover, page scroll, current-visibility waitFor, and a limited set of keyboard commands. The exact supportedActions and supportedKeys are passed alongside the snapshot in executorCapabilities. Clipboard operations, browser navigation/tab management, uploads and drag-and-drop remain unavailable. Synthetic keyboard/hover handling does not reproduce every native browser behavior.
 
-The user-maintained system prompt was preserved. The updated parser/backend suite passed 10/10 checks; the DOM runner passed 11/11 browser checks, including fill followed by ENTER submission and native checkbox/dropdown updates. Restart the backend, reload the extension, and refresh the target document to replace a previously injected runtime.
+The system prompt now plans one action at a time from current context and history. Restart the backend, reload the extension, and refresh the target document to replace a previously injected runtime.
 
 ## LLM response format
 
 The model now returns exactly one JSON object, such as:
 
 ```json
-{"action":"relay.fill(\"e1\", \"headphones\");\nrelay.press(\"ENTER\");"}
+{"status":"done","action":"","reason":"The page shows search results for headphones."}
 ```
 
-The local endpoint returns `{snapshotId, action}`. The extension extracts the action string, validates the full command batch, and dispatches it through the retained snapshot's runner. An empty action string means no supported action was generated and nothing executes. Malformed JSON, additional keys, non-string action values, and invalid commands are rejected. Browser consoles show the JSON response; the panel displays the extracted commands.
+Requests are `{task, snapshotId, snapshotText, history, screenshot?}`. The first request includes a JPEG data URL in screenshot; subsequent requests omit it. The backend forwards text and image content parts to OpenRouter on the first request and text alone afterward. History entries are `{command, target, outcome, url}`, with outcome dispatched or unconfirmed, limited to ten entries. The local endpoint returns `{snapshotId, status, action, reason, rawResponse}`. Backend and extension validate the step schema. Malformed JSON, extra keys in the model response, invalid statuses and unsupported or multiple commands are rejected. Both consoles log each fresh DOM and exact raw assistant response labeled by step.
 
-Restart the local server, reload the extension and refresh the target page after this change. The JSON response migration passed 11/11 parser/backend/orchestration checks. No live model call was made during these checks.
+## Initial screenshot and Nemotron Super VL
+
+Nemotron 3.5 Super VL free is used for every step. Relay shows **Capturing screenshot** on the first step. Chrome captures only the visible webpage viewport through the existing activeTab permission. The image is resized without enlarging small images, keeping its aspect ratio and a maximum 1,280-pixel longest edge, then encoded as JPEG at 70% quality. Images over 1 MiB are rejected; API requests are limited to 2 MiB. The backend validates canonical base64 encoding, JPEG boundary markers and byte size. The provider performs image decoding.
+
+Captured screenshots are neither persisted nor console-logged, added to history, or resent. They show all visible page content, including visible field values that the DOM extractor omits. Later observations rely on current DOM and history. Images supplement identification; actions still require current Relay references, never screenshot coordinates. If capture fails or the tab, document, URL, viewport or scroll position changes during capture/preparation, the task stops before calling the model.
+
+Reload the extension, restart the backend, and refresh the target page after upgrading. No additional Chrome permissions or Gemini API key are needed; the existing OpenRouter key is used. Open `/tests/screenshot.html` for real-browser JPEG preparation checks. Provider availability depends on your OpenRouter account and model routing; HTTP 404 prevents execution and should be checked against account access/model availability.
+
+Restart the local server, reload the extension and refresh the target page after this change. Legacy action-only model responses are no longer accepted by the backend or orchestration loop; the low-level batch parser remains available for standalone runtime checks.
