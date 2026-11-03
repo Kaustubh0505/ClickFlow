@@ -1,0 +1,266 @@
+const $ = (selector) => document.querySelector(selector);
+const storageKey = 'relay-ui-plans-v1';
+let savedTasks = [];
+let preferences = { enterToSend: true };
+let currentTask = null;
+let currentView = 'assistant';
+let contextEnabled = true;
+let toastTimer;
+const extension = globalThis.RelayExtension;
+let execution = null;
+try {
+  const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
+  if (Array.isArray(stored)) savedTasks = stored.filter((task) => task && typeof task.prompt === 'string' && task.prompt.length <= 2000 && typeof task.id === 'string' && typeof task.createdAt === 'number' && typeof task.context === 'boolean').slice(0, 50);
+  const storedPreference = localStorage.getItem('relay-ui-enter-to-send');
+  if (storedPreference !== null) preferences.enterToSend = storedPreference === 'true';
+} catch { /* The preview remains usable with storage unavailable. */ }
+
+const icon = (name, className = '') => {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  if (className) element.setAttribute('class', className);
+  element.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  element.append(use);
+  return element;
+};
+const element = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+};
+function notify(message) {
+  clearTimeout(toastTimer);
+  $('#toast').textContent = message;
+  $('#toast').hidden = false;
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 2800);
+}
+function persist() {
+  try { localStorage.setItem(storageKey, JSON.stringify(savedTasks)); return true; }
+  catch { notify('Saved for this session. Browser storage is unavailable.'); return false; }
+}
+function switchView(view) {
+  currentView = view;
+  $('#assistant-tab').classList.toggle('active', view === 'assistant');
+  $('#activity-tab').classList.toggle('active', view === 'activity');
+  for (const name of ['assistant', 'activity']) {
+    const tab = $(`#${name}-tab`);
+    if (view === name) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  $('#welcome-view').hidden = view !== 'assistant' || currentTask !== null;
+  $('#plan-view').hidden = view !== 'assistant' || currentTask === null;
+  $('#activity-view').hidden = view !== 'activity';
+  if (view === 'activity') renderActivity();
+  $('#workspace').scrollTop = 0;
+}
+function setContext(enabled) {
+  contextEnabled = enabled;
+  $('#context-toggle').setAttribute('aria-checked', String(enabled));
+  $('#context-chip').hidden = !enabled;
+}
+function updateInput() {
+  const input = $('#task-input');
+  if (input.value.length > 2000) input.value = input.value.slice(0, 2000);
+  $('#send-button').disabled = !input.value.trim() || Boolean(extension?.busy);
+  $('#character-count').hidden = input.value.length < 1800;
+  $('#character-count').textContent = `${input.value.length}/2000`;
+}
+function fillPrompt(prompt) {
+  switchView('assistant');
+  $('#task-input').value = prompt;
+  updateInput();
+  $('#task-input').focus();
+}
+function newTask() {
+  if (extension?.busy) return;
+  execution = null;
+  currentTask = null;
+  $('#task-input').value = '';
+  updateInput();
+  switchView('assistant');
+  $('#task-input').focus();
+}
+function planSteps(prompt) {
+  if (/extract|table|page|summari/i.test(prompt)) return [
+    ['Understand the page', 'Identify the main content and the information you need.'],
+    ['Organize the useful details', 'Bring the key points together in a clear, structured table.'],
+    ['Bring it back for review', 'Check the results together before deciding what comes next.']
+  ];
+  if (/form|fill|repetitive/i.test(prompt)) return [
+    ['Review the fields', 'Identify the information needed to complete the form.'],
+    ['Prepare the details', 'Match the information you provide to the right fields.'],
+    ['Pause for your review', 'Let you check every detail before anything is submitted.']
+  ];
+  if (/research|compar|option/i.test(prompt)) return [
+    ['Define what matters', 'Establish the options and criteria you want to compare.'],
+    ['Gather the details', 'Collect relevant information and organize it side by side.'],
+    ['Make the choice clearer', 'Bring back a comparison with the key trade-offs for your review.']
+  ];
+  return [
+    ['Understand the task', 'Clarify the goal and the information needed to get started.'],
+    ['Prepare a path forward', 'Break the task into manageable browser actions.'],
+    ['Check in with you', 'Review the proposed steps before taking any action.']
+  ];
+}
+function renderExecution() {
+  const root = $('#plan-view'); root.replaceChildren();
+  root.setAttribute('aria-label', 'Task execution');
+  root.append(element('div', 'task-bubble', currentTask.prompt), element('h2', '', execution.status));
+  const detail = element('p', 'plan-description', execution.detail || '');
+  detail.setAttribute('role', 'status'); root.append(detail);
+  if (execution.script) root.append(element('pre', 'execution-script', execution.script));
+  if (execution.completed?.length) {
+    root.append(element('h3', 'execution-label', 'Dispatched commands'));
+    const list = element('ol', 'execution-list');
+    for (const command of execution.completed) list.append(element('li', '', `${command.action}(${JSON.stringify(command.id ?? command.key ?? command.direction)}) dispatched`));
+    root.append(list);
+  }
+  if (execution.pending) root.append(element('p', 'plan-notice', `${execution.pending.action}("${execution.pending.id}") has no confirmed dispatch result yet.`));
+}
+function renderPlan() {
+  if (extension && execution) { renderExecution(); return; }
+  const root = $('#plan-view');
+  root.replaceChildren();
+  root.append(element('div', 'task-bubble', currentTask.prompt));
+  const response = element('div', 'response-header');
+  const brand = element('span', 'mini-brand'); brand.append(icon('cursor'));
+  response.append(brand, element('span', '', 'Relay'));
+  root.append(response, element('h2', '', 'A plan before the clicks.'), element('p', 'plan-description', currentTask.context ? 'Here’s a starting point, with the example page included as context.' : 'Here’s a starting point based on your task.'));
+  const steps = element('ol', 'plan-steps');
+  planSteps(currentTask.prompt).forEach(([title, description], index) => {
+    const step = element('li'); const copy = element('div', 'step-copy');
+    copy.append(element('strong', '', title), element('p', '', description));
+    step.append(element('span', 'step-number', String(index + 1)), copy); steps.append(step);
+  });
+  root.append(steps, element('div', 'plan-notice', 'This is a UI preview. No pages are read and no browser actions will run.'));
+  const actions = element('div', 'plan-actions');
+  const isSaved = savedTasks.some((task) => task.id === currentTask.id);
+  const save = element('button', 'primary-button', isSaved ? 'Saved to activity' : 'Save plan');
+  save.type = 'button'; save.disabled = isSaved;
+  if (isSaved) save.prepend(icon('check'));
+  save.addEventListener('click', () => {
+    savedTasks.unshift({ ...currentTask }); savedTasks = savedTasks.slice(0, 50);
+    const persisted = persist(); renderPlan(); updateCount();
+    if (persisted) notify('Plan saved to activity');
+  });
+  const edit = element('button', 'secondary-button', 'Edit task'); edit.type = 'button';
+  edit.addEventListener('click', () => { fillPrompt(currentTask.prompt); });
+  actions.append(save, edit); root.append(actions);
+}
+function updateCount() {
+  $('#activity-count').textContent = savedTasks.length;
+  $('#activity-count').hidden = savedTasks.length === 0;
+}
+function renderActivity() {
+  const list = $('#activity-list'); list.replaceChildren();
+  $('#clear-activity').hidden = savedTasks.length === 0;
+  if (!savedTasks.length) {
+    const empty = element('div', 'empty-activity'); const emptyIcon = element('div', 'empty-icon'); emptyIcon.append(icon('clock'));
+    const start = element('button', 'secondary-button', 'Start a task'); start.addEventListener('click', newTask);
+    empty.append(emptyIcon, element('h2', '', 'A fresh start.'), element('p', '', 'Save a task plan and you’ll find it here, ready to pick up again.'), start);
+    list.append(empty); return;
+  }
+  savedTasks.forEach((task) => {
+    const button = element('button', 'activity-item');
+    const copy = element('span');
+    const date = new Date(task.createdAt);
+    copy.append(element('strong', '', task.prompt), element('small', '', `Saved plan · ${Number.isNaN(date.getTime()) ? 'Earlier' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`));
+    button.append(icon('chat'), copy, icon('chevron', 'starter-arrow'));
+    button.addEventListener('click', () => { currentTask = { ...task }; setContext(task.context); renderPlan(); switchView('assistant'); });
+    list.append(button);
+  });
+}
+$('#assistant-tab').addEventListener('click', () => switchView('assistant'));
+$('#activity-tab').addEventListener('click', () => switchView('activity'));
+$('#new-task').addEventListener('click', newTask);
+$('.brand').addEventListener('click', (event) => { event.preventDefault(); newTask(); });
+$('#context-toggle').addEventListener('click', () => setContext(!contextEnabled));
+$('#remove-context').addEventListener('click', () => { setContext(false); $('#task-input').focus(); });
+document.querySelectorAll('.starter').forEach((button) => button.addEventListener('click', () => fillPrompt(button.dataset.prompt)));
+$('#task-input').addEventListener('input', updateInput);
+$('#task-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && preferences.enterToSend) {
+    event.preventDefault(); if ($('#task-input').value.trim()) $('#task-form').requestSubmit();
+  }
+});
+$('#task-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const prompt = $('#task-input').value.trim(); if (!prompt || extension?.busy) return;
+  currentTask = { id: crypto.randomUUID(), prompt, context: contextEnabled, createdAt: Date.now() };
+  if (extension) execution = { status: 'Reading page', detail: '', completed: [] };
+  renderPlan(); switchView('assistant');
+  $('#task-input').value = ''; updateInput();
+  $('#workspace').focus();
+  if (extension) {
+    $('#new-task').disabled = true;
+    document.querySelectorAll('.starter').forEach((button) => { button.disabled = true; });
+    try { await extension.run(prompt, (state) => { execution = state; renderPlan(); updateInput(); }); }
+    catch (error) { execution = { status: 'Stopped', detail: error.message, completed: [] }; renderPlan(); }
+    finally {
+      $('#new-task').disabled = false;
+      document.querySelectorAll('.starter').forEach((button) => { button.disabled = false; });
+      updateInput();
+    }
+  }
+});
+$('#clear-activity').addEventListener('click', () => {
+  savedTasks = []; const persisted = persist(); renderActivity(); updateCount();
+  if (currentTask) renderPlan();
+  if (persisted) notify('Activity cleared');
+});
+$('#enter-to-send').checked = preferences.enterToSend;
+$('#enter-to-send').addEventListener('change', (event) => {
+  preferences.enterToSend = event.target.checked;
+  try { localStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
+});
+$('#settings-open').addEventListener('click', () => $('#settings-dialog').showModal());
+for (const selector of ['#settings-close', '#settings-done']) $(selector).addEventListener('click', () => $('#settings-dialog').close());
+$('#settings-dialog').addEventListener('click', (event) => {
+  if (event.target === $('#settings-dialog')) {
+    const bounds = event.target.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) event.target.close();
+  }
+});
+updateInput(); updateCount();
+
+if (extension) {
+  document.body.classList.add('extension-mode');
+  $('.preview-badge').textContent = 'Nemotron';
+  $('.preview-mode').lastChild.textContent = 'Auto execute';
+  $('#send-button').setAttribute('aria-label', 'Run task');
+  $('#send-button').title = 'Run task';
+  $('#plan-view').setAttribute('aria-live', 'polite');
+  $('.footer-meta').replaceChildren(element('span', '', 'Nemotron · One script per task'));
+  $('.settings-info p').textContent = 'Nemotron via OpenRouter generates up to ten supported Relay commands. Commands execute automatically on the active page. Your API key stays in the local server.';
+  $('.context-label').textContent = 'Active tab';
+  $('#context-toggle').hidden = true;
+  $('#remove-context').hidden = true;
+  $('#activity-tab').hidden = true;
+  const starts = document.querySelectorAll('.starter');
+  const examples = [
+    ['Search this page', 'Use the page’s search field', 'Search for wireless headphones.'],
+    ['Click a button', 'Choose a visible action by name', 'Click the Say hello button.'],
+    ['Fill a text field', 'Replace its text with your request', 'Type wireless headphones in the search field.'],
+  ];
+  starts.forEach((button, index) => {
+    const [title, description, prompt] = examples[index];
+    button.querySelector('strong').textContent = title; button.querySelector('small').textContent = description; button.dataset.prompt = prompt;
+  });
+  async function refreshTarget() {
+    try {
+      const tab = await extension.activeTab();
+      $('.page-info > span').textContent = tab.title || 'Active page';
+      $('.page-info small').textContent = new URL(tab.url).hostname;
+      $('#context-chip > span').textContent = new URL(tab.url).hostname;
+    } catch {
+      $('.page-info > span').textContent = 'Select a page';
+      $('.page-info small').textContent = 'Click Relay in the Chrome toolbar';
+      $('#context-chip > span').textContent = 'Active page required';
+    }
+  }
+  chrome.tabs.onActivated.addListener(refreshTarget);
+  chrome.tabs.onUpdated.addListener(refreshTarget);
+  refreshTarget();
+}

@@ -1,0 +1,12 @@
+{
+  "name": "relay-browser-sidepanel",
+  "version": "0.2.0",
+  "private": true,
+  "description": "OpenRouter browser assistant extension and compact DOM extractor",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "check": "node tests/syntax-check.mjs",
+    "test": "node --test tests/unit.test.mjs"
+  }
+}

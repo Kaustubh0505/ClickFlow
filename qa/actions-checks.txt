@@ -1,0 +1,9 @@
+PASS: Search types escaped text, fires input/change, then dispatches a click
+PASS: Invalid later commands reject the whole batch before any typing
+PASS: Unknown IDs, disabled and readonly controls fail before execution
+PASS: Detached, hidden and renamed targets fail revalidation
+PASS: Retained node identity prevents a replacement button from receiving a click
+PASS: Changes after typing stop the final click and retain the first result
+PASS: Focus handlers cannot make typing proceed on a disabled field
+PASS: New snapshot invalidates old IDs and scripts
+PASS: URL changes invalidate a retained snapshot

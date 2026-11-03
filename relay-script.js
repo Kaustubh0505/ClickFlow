@@ -1,0 +1,55 @@
+/* Shared strict command parser. No generated JavaScript is evaluated. */
+(() => {
+  'use strict';
+  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press']);
+  const supportedKeys = Object.freeze(['ENTER', 'TAB', 'SHIFT+TAB', 'ESC', 'BACKSPACE', 'DELETE', 'ARROWDOWN', 'ARROWUP', 'ARROWLEFT', 'ARROWRIGHT', 'CTRL+A', 'META+A']);
+  function parse(script) {
+    if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty Relay script of at most 4,000 characters.');
+    const commands = [];
+    const statement = /\s*relay\.([A-Za-z]+)\s*\(\s*((?:"(?:[^"\\\x00-\x1f]|\\[^\r\n])*"|[0-9]+)(?:\s*,\s*(?:"(?:[^"\\\x00-\x1f]|\\[^\r\n])*"|[0-9]+))*)?\s*\)\s*;/y;
+    let offset = 0;
+    while (offset < script.length) {
+      if (!script.slice(offset).trim()) break;
+      statement.lastIndex = offset;
+      const match = statement.exec(script);
+      if (!match) throw new Error('Invalid Relay command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.');
+      const action = match[1];
+      if (!supportedActions.includes(action)) throw new Error(`relay.${action} is not implemented by this executor.`);
+      let args;
+      try { args = JSON.parse('[' + (match[2] || '') + ']'); } catch { throw new Error('Command arguments must use valid JSON quoting.'); }
+      const two = ['type', 'fill', 'selectOption', 'scroll'].includes(action);
+      if (args.length !== (two ? 2 : 1)) throw new Error(`relay.${action} requires ${two ? 'two arguments' : 'one argument'}.`);
+      const command = { action };
+      if (action === 'scroll') {
+        if (!['up', 'down'].includes(args[0]) || !Number.isInteger(args[1]) || args[1] < 100 || args[1] > 1500) throw new Error('Scroll requires up/down and an integer distance between 100 and 1500.');
+        command.direction = args[0]; command.distance = args[1];
+      } else if (action === 'press') {
+        if (!supportedKeys.includes(args[0])) throw new Error(`Unsupported key: ${args[0]}.`);
+        command.key = args[0];
+      } else {
+        if (typeof args[0] !== 'string' || !/^e[1-9]\d*$/.test(args[0])) throw new Error('Invalid snapshot element ID.');
+        command.id = args[0];
+        if (two) {
+          if (typeof args[1] !== 'string' || args[1].length > 2000) throw new Error('Text arguments must be strings of at most 2,000 characters.');
+          command.text = args[1];
+        }
+      }
+      commands.push(Object.freeze(command));
+      if (commands.length > 10) throw new Error('A script can contain at most ten commands.');
+      offset = statement.lastIndex;
+    }
+    if (commands.some((c, i) => (['click', 'doubleClick', 'scroll'].includes(c.action) || (c.action === 'press' && c.key === 'ENTER')) && i !== commands.length - 1)) throw new Error('Click, doubleClick, scroll and ENTER must be final: obtain a fresh snapshot afterward.');
+    return Object.freeze(commands);
+  }
+  function parseResponse(response) {
+    let value;
+    if (typeof response === 'string') {
+      if (response.length > 32000) throw new Error('LLM response is too large.');
+      try { value = JSON.parse(response); } catch { throw new Error('LLM must return a JSON object with an action string.'); }
+    } else value = response;
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || typeof value.action !== 'string') throw new Error('Expected exactly {"action":"Relay commands"}.');
+    if (!value.action.trim()) return Object.freeze({ action: '', commands: Object.freeze([]) });
+    return Object.freeze({ action: value.action, commands: parse(value.action) });
+  }
+  globalThis.RelayScript = Object.freeze({ parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+})();

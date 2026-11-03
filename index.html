@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9fc">
+  <meta name="description" content="Relay — a browser automation side panel UI prototype.">
+  <title>Relay · Browser side panel</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%236e56cf'/%3E%3Cpath d='m12 10 17 12-9 1-4 8z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="relay-script.js" defer></script>
+  <script src="extension-client.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="dom-extractor.js" defer></script>
+</head>
+<body>
+  <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9.5 4 .6-2h3.8l.6 2 2 1.2 2.1-.5 1.9 3.2-1.5 1.6v2.4l1.5 1.6-1.9 3.3-2.1-.5-2 1.1-.6 2h-3.8l-.6-2-2-1.1-2.1.5L3.5 14 5 12.4V10L3.5 8.4l1.9-3.2 2.1.5z" transform="translate(0 1) scale(1 .95)"/><circle cx="12" cy="11.5" r="3"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><path d="M4 12h16"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/></symbol>
+    <symbol id="i-extract" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10m4-6h2m-2 3h2M7 7h.01m3 0h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M8 10.5h5m-2.5-2.5v5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V7a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4z"/><path d="M8 8h8m-8 4h5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4m-6 5-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m0 4 1-1a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 2) scale(.85)"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-8 10-8 10S4 16 4 11V6z"/><path d="m8.5 11.5 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m5 3 15 10-8 1-3 7z"/></symbol>
+  </defs></svg>
+
+  <main class="panel" aria-label="Relay browser assistant">
+    <header class="header">
+      <a class="brand" href="#" aria-label="Relay home"><span class="brand-mark"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m8 5 15 11-8 1-3 7z"/><path class="brand-ray" d="M20 5v4m-2-2h4"/></svg></span><span>relay<span class="brand-period">.</span></span></a>
+      <span class="preview-badge">Preview</span>
+      <div class="header-actions">
+        <button class="icon-button" id="new-task" aria-label="New task" title="New task"><svg><use href="#i-plus"/></svg></button>
+        <span class="header-divider"></span>
+        <button class="icon-button" id="settings-open" aria-label="Open settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
+      </div>
+    </header>
+
+    <nav class="view-tabs" aria-label="Workspace views">
+      <button class="view-tab active" id="assistant-tab" aria-current="page"><svg><use href="#i-spark"/></svg>Assistant</button>
+      <button class="view-tab" id="activity-tab"><svg><use href="#i-clock"/></svg>Activity<span id="activity-count" class="count" hidden>0</span></button>
+    </nav>
+
+    <div class="page-context"><span class="page-icon"><svg><use href="#i-globe"/></svg></span><div class="page-info"><span>Example page</span><small>example.com</small></div><span class="context-label">Page context</span><button class="toggle" id="context-toggle" type="button" role="switch" aria-checked="true" aria-label="Include example page context"><span></span></button></div>
+
+    <div class="workspace" id="workspace" tabindex="-1">
+      <section id="welcome-view" class="welcome-view">
+        <div class="intro">
+          <div class="intro-mark" aria-hidden="true"><svg viewBox="0 0 60 60"><path class="orbit" d="M12 37a23 23 0 0 1 32-26m5 12a23 23 0 0 1-31 26"/><path class="cursor" d="m21 15 25 18-14 2-5 13z"/><path class="spark" d="M46 5v9m-4.5-4.5h9"/></svg></div>
+          <h1>Less busywork.<br>More breathing room.</h1>
+          <p>Your browser, with a helping hand.<br>What would you like to get done?</p>
+        </div>
+        <div class="starters">
+          <div class="section-label"><span>A few ways to start</span><span class="small-spark">✧</span></div>
+          <button class="starter" data-prompt="Extract the key information from this page into a table."><span class="starter-icon violet"><svg><use href="#i-extract"/></svg></span><span class="starter-copy"><strong>Make sense of a page</strong><small>Pull out the details that matter</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
+          <button class="starter" data-prompt="Research and compare the best options for my next project."><span class="starter-icon blue"><svg><use href="#i-search"/></svg></span><span class="starter-copy"><strong>Find the right option</strong><small>Research, compare, and narrow it down</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
+          <button class="starter" data-prompt="Help me fill out a form using the information I provide."><span class="starter-icon peach"><svg><use href="#i-check"/></svg></span><span class="starter-copy"><strong>Skip the repetitive stuff</strong><small>Get a hand with forms and routine tasks</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
+        </div>
+      </section>
+      <section id="plan-view" class="plan-view" hidden aria-label="Task plan preview"></section>
+      <section id="activity-view" class="activity-view" hidden><div class="activity-heading"><div><h1>Your activity</h1><p>A home for your saved task plans.</p></div><button id="clear-activity" class="text-button" hidden>Clear</button></div><div id="activity-list"></div></section>
+    </div>
+
+    <footer class="composer-area">
+      <form id="task-form" class="composer">
+        <div class="context-chip" id="context-chip"><svg><use href="#i-globe"/></svg><span>Example page</span><button type="button" id="remove-context" aria-label="Remove page context"><svg><use href="#i-close"/></svg></button></div>
+        <label class="sr-only" for="task-input">Describe your browser task</label>
+        <textarea id="task-input" rows="2" maxlength="2000" placeholder="What can I take off your hands?" enterkeyhint="send"></textarea>
+        <div class="composer-toolbar"><span class="preview-mode"><svg><use href="#i-shield"/></svg>Plan first</span><span id="character-count" hidden></span><button type="submit" class="send-button" id="send-button" aria-label="Preview task plan" title="Preview task plan" disabled><svg><use href="#i-arrow"/></svg></button></div>
+      </form>
+      <div class="footer-meta"><span class="status-dot"></span><span>UI preview only</span><span class="meta-dot">·</span><span>Make room for what matters</span></div>
+    </footer>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </main>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. Relay doesn’t read pages or perform browser actions yet.</p></div><button class="primary-button" id="settings-done">Done</button></dialog>
+</body>
+</html>

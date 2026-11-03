@@ -1,0 +1,22 @@
+{
+  "summary": "23/23 tests passed",
+  "results": "PASS: Search, button, link, textarea, select, and input controls\nPASS: ARIA label precedence, native labels, icon names, fallbacks, and cycles\nPASS: Descriptions, headings, legend and alert context; duplicate context removed\nPASS: Native and ARIA state, inherited disabled fieldset, and summary expansion\nPASS: Editable values stay private, including contenteditable and custom textboxes\nPASS: Hidden, inert, transparent, offscreen and closed-details controls are omitted\nPASS: Overflow clipping and partially visible controls\nPASS: Custom roles, tabindex, inline click handlers and duplicate-name controls\nPASS: Open shadow roots, assigned slots once, unassigned light DOM excluded\nPASS: Closed shadow DOM and iframe contents remain outside extraction\nPASS: Active native modal excludes background actions and context\nPASS: Native modal follows opening order rather than DOM order\nPASS: ARIA modal excludes background controls\nPASS: Element IDs resolve actual nodes, stay snapshot-local, and reject detached nodes\nPASS: Capture does not mutate DOM, attributes, field values, focus or scrolling\nPASS: Document order and deterministic output\nPASS: Control budget, strict character budget and explicit truncation\nPASS: Default 150-control limit and long name/description bounds\nPASS: Page text is quoted and cannot inject new structural lines\nPASS: Escaped page titles respect the complete character budget\nPASS: Bad options fail clearly\nPASS: Existing Relay panel extracts controls and respects its settings modal\nPASS: Representative compact sample and size comparison",
+  "sample": {
+    "text": "page \"Relay DOM extractor tests\"\nheading \"Example shop\"\n[e1] searchbox \"Search products\" empty\n[e2] button \"Search\"\n[e3] checkbox \"In stock only\" checked\n[e4] button \"Add to cart\" disabled",
+    "stats": {
+      "scannedElements": 25,
+      "candidateControls": 6,
+      "includedControls": 4,
+      "omittedCandidates": 2,
+      "includedContext": 1,
+      "omittedByBudget": 0,
+      "clippedFields": 0,
+      "uninspectedFrames": 0,
+      "outputChars": 188,
+      "truncated": false
+    },
+    "rawHTMLChars": 4523,
+    "filteredChars": 188,
+    "characterReductionPercent": 95.8
+  }
+}

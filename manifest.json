@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Relay — Browser assistant",
+  "version": "0.2.0",
+  "description": "Generate and execute short OpenRouter search and click scripts from a compact page snapshot.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1:3000/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Open Relay for this tab" },
+  "side_panel": { "default_path": "index.html" },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:3000" }
+}
