@@ -72,6 +72,8 @@
 
   function controlRole(node) {
     if (node.localName === 'input' && node.type === 'hidden') return '';
+    // Inline formatting/textbox descendants belong to their outer editing host.
+    if (!nativeRole(node) && node.isContentEditable && composedParent(node)?.isContentEditable) return '';
     const role = explicitRole(node);
     if (CONTROL_ROLES.has(role)) return role;
     const native = nativeRole(node);
@@ -79,6 +81,28 @@
     if (node.isContentEditable && !composedParent(node)?.isContentEditable) return 'textbox';
     if (node.hasAttribute('onclick') || (node.hasAttribute('tabindex') && node.tabIndex >= 0)) return 'control';
     return '';
+  }
+
+  function getCapabilities(node) {
+    const native = node.localName === 'textarea' || (node.localName === 'input' && ['text', 'search', 'email', 'url', 'tel'].includes(node.type));
+    const host = node.isContentEditable && !composedParent(node)?.isContentEditable;
+    let protectedContent = false;
+    if (host) {
+      const stack = Array.from(children(node));
+      while (stack.length) {
+        const child = stack.pop();
+        if (child.nodeType !== 1) continue;
+        if (child.getAttribute('contenteditable') === 'false' || nativeRole(child) || CONTROL_ROLES.has(explicitRole(child)) || child.hasAttribute('onclick') || child.hasAttribute('tabindex')) { protectedContent = true; break; }
+        stack.push(...children(child));
+      }
+    }
+    const disabled = node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true';
+    const readonly = Boolean(node.readOnly) || node.getAttribute('aria-readonly') === 'true';
+    const editor = native ? 'native' : host && !protectedContent ? 'contenteditable' : host || ['textbox', 'searchbox', 'combobox'].includes(explicitRole(node)) || node.localName === 'input' ? 'unsupported' : 'none';
+    const canEdit = !disabled && !readonly && (editor === 'native' || editor === 'contenteditable');
+    const actions = canEdit ? ['type', 'fill', 'clear', 'selectText'] : [];
+    if (!disabled && typeof node.focus === 'function') actions.push('focus');
+    return Object.freeze({ editor, canEdit, disabled, readonly, actions: Object.freeze(actions) });
   }
 
   function capture(options = {}) {
@@ -265,7 +289,7 @@
         const selected = Array.from(node.selectedOptions, (option) => clean(option.label || option.textContent)).join(', ');
         if (selected) states.push(`selected=${quote(selected)}`);
         else states.push('empty');
-      } else if (['textbox', 'searchbox', 'spinbutton', 'fileinput'].includes(role)) {
+      } else if (['textbox', 'searchbox', 'spinbutton', 'fileinput'].includes(role) || getCapabilities(node).editor === 'native' || node.isContentEditable) {
         const filled = 'value' in node ? Boolean(node.value?.length) : Boolean(node.textContent?.trim());
         states.push(filled ? 'filled' : 'empty');
       }
@@ -313,6 +337,8 @@
         const name = nameOf(node);
         const description = descriptionOf(node, name);
         const tail = [role, quote(name || '(unlabeled)'), ...statesOf(node, role)];
+        const capabilities = getCapabilities(node);
+        if (capabilities.editor !== 'none') tail.push(`editor=${capabilities.editor}`, `actions=${capabilities.actions.join(',') || 'none'}`);
         const domId = node.getAttribute('id');
         if (domId) tail.push(`id=${JSON.stringify(domId).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}`);
         if (description) tail.push(`description=${quote(description, DESCRIPTION_LIMIT)}`);
@@ -383,5 +409,5 @@
     };
   }
 
-  window.RelayDOM = Object.freeze({ capture, defaults: DEFAULTS, version: '0.1.0' });
+  window.RelayDOM = Object.freeze({ capture, getCapabilities, defaults: DEFAULTS, version: '0.2.0' });
 })();

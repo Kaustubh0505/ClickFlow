@@ -12,7 +12,7 @@
     busy = true;
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext;
-    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS']);
+    const recoverable = new Set(['UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS', 'UNSUPPORTED_ACTION']);
     const cancel = (reason) => { stopReason = reason; controller.abort(); };
     stopRun = () => cancel('Stopped by user.');
     const activated = () => cancel('Target tab changed. Task stopped.');
@@ -80,8 +80,8 @@
           await ensureActive();
           let results;
           try { results = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [documentId] },
-            func: (operation, parameters) => {
-              try { return { ok: true, value: globalThis.RelayPage[operation](...parameters) }; }
+            func: async (operation, parameters) => {
+              try { return { ok: true, value: await globalThis.RelayPage[operation](...parameters) }; }
               catch (error) { return { ok: false, error: error.message, code: error.code, dispatched: error.dispatched }; }
             }, args: [operation, parameters] });
           } catch (error) {
@@ -152,17 +152,33 @@
         await invoke('validate', [snapshot.snapshotId, script]);
         pending = command; send('Running', `Dispatching step ${step}`);
         const entry = { command: script, target: (label || 'unknown target').slice(0, 500), outcome: 'dispatched', url: snapshot.url || tab.url };
+        const editing = ['type', 'fill', 'clear'].includes(command.action);
+        let editFailed = false;
         try { await invoke('execute', [snapshot.snapshotId, 0]); }
         catch (error) {
           if (error.dispatched === false && recoverable.has(error.code)) { pending = null; throw error; }
+          if (editing && error.dispatched !== false) {
+            entry.outcome = 'unconfirmed'; editFailed = true;
+          } else {
           await ensureActive(); await ready();
           // Only an observed document change makes a lost execution result uncertain.
           const [current] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => location.href });
           if (!current?.documentId || current.documentId === documentId) throw error;
           entry.outcome = 'unconfirmed';
+          }
+        }
+        if (editing && !editFailed) {
+          send('Verifying text change');
+          try {
+            await invoke('settle', []);
+            const verification = await invoke('verifyEdit', [snapshot.snapshotId, 0]);
+            editFailed = verification.verified !== true;
+          } catch { editFailed = true; }
+          if (editFailed) entry.outcome = 'unconfirmed';
         }
         seen.add(key);
-        history.push(entry); completed.push({ ...command, ...entry }); pending = null;
+        history.push(entry); completed.push({ ...command, ...entry, ...(editing ? { editVerified: !editFailed } : {}) }); pending = null;
+        if (editFailed) { await ensureActive(); throw new Error('Text change could not be verified. No automatic replay was attempted.'); }
         recoveryContext = undefined;
         send('Running', `Step ${step} ${entry.outcome === 'unconfirmed' ? 'outcome unconfirmed after navigation' : 'dispatched'}`);
         } catch (error) {

@@ -121,7 +121,7 @@ test('Unknown references and empty snapshots are rejected by the backend', async
   assert.equal(calls, 0);
 });
 test('Recovery uses fresh DOM and screenshots without fabricating completed history', async () => {
-  for (const scenario of ['unknown-once', 'backend-unknown', 'detached', 'execute-stale', 'model-navigation']) {
+  for (const scenario of ['unknown-once', 'backend-unknown', 'detached', 'execute-stale', 'model-navigation', 'unsupported-once']) {
     const { run, requests, progress, executed } = await bridge(scenario);
     await run('search', (state) => progress.push(state));
     assert.equal(progress.at(-1).status, 'Model reports complete', scenario);
@@ -134,6 +134,24 @@ test('Recovery uses fresh DOM and screenshots without fabricating completed hist
     assert.notEqual(requests[0].snapshotId, requests[1].snapshotId);
   }
 });
+test('Post-edit verification runs locally and never replans a dispatched edit that failed verification', async () => {
+  const failed = await bridge('verification-failed');
+  await failed.run('search', (state) => failed.progress.push(state));
+  assert.equal(failed.requests.length, 1); assert.equal(failed.executed.length, 1);
+  assert.equal(failed.progress.at(-1).completed[0].outcome, 'unconfirmed');
+  assert.equal(failed.progress.at(-1).completed[0].editVerified, false);
+  assert.match(failed.progress.at(-1).detail, /Text change could not be verified/);
+  assert.equal(failed.progress.at(-1).recoveryAttempts.length, 0);
+  const success = await bridge();
+  await success.run('search', (state) => success.progress.push(state));
+  assert.equal(success.requests.length, 3);
+  assert.equal(success.progress.at(-1).completed[0].editVerified, true);
+  assert.ok(success.injections.some((entry) => entry.args?.[0] === 'verifyEdit'));
+  const unsupported = await bridge('unsupported-always');
+  await unsupported.run('search', (state) => unsupported.progress.push(state));
+  assert.equal(unsupported.requests.length, 3); assert.equal(unsupported.executed.length, 0);
+  assert.match(unsupported.progress.at(-1).detail, /Recovery limit/);
+});
 test('Recovery limits and consumed commands never replay actions', async () => {
   const repeating = await bridge('unknown-always');
   await repeating.run('search', (state) => repeating.progress.push(state));
@@ -141,7 +159,7 @@ test('Recovery limits and consumed commands never replay actions', async () => {
   assert.match(repeating.progress.at(-1).detail, /Recovery limit/);
   const consumed = await bridge('execute-consumed');
   await consumed.run('search', (state) => consumed.progress.push(state));
-  assert.equal(consumed.requests.length, 1); assert.ok(consumed.progress.at(-1).pending);
+  assert.equal(consumed.requests.length, 1); assert.equal(consumed.progress.at(-1).completed[0].outcome, 'unconfirmed');
   const capped = await bridge('limit-with-recovery');
   await capped.run('search', (state) => capped.progress.push(state));
   assert.equal(capped.requests.length, 13); assert.equal(capped.executed.length, 10);
@@ -190,6 +208,7 @@ test('Backend accepts visual recovery with history, requires an image and reject
     return result('relay.click("e1");');
   } });
   assert.throws(() => validateRequest({ ...request, recoveryContext }), /fresh screenshot/);
+  validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, code: 'UNSUPPORTED_ACTION' } });
   for (const code of ['NETWORK_ERROR', 'USER_CANCELLED', 'NOT_A_CODE']) assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, code } }), /Invalid recovery/);
   assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, extra: true } }), /Invalid recovery/);
   assert.throws(() => validateRequest({ ...request, screenshot, recoveryContext: { ...recoveryContext, message: '' } }), /Invalid recovery/);
@@ -293,6 +312,9 @@ async function bridge(scenario) {
         return [{ documentId, result: { snapshotId: `snapshot-${captures}`, viewState: { ...view }, url: tab.url, snapshotText: captures === 1 ? request.snapshotText : 'page "Shop"\n[e1] searchbox "Search" filled\n[e2] button "Clear query"\n[e3] button "Search"' } }];
       }
       const [operation, parameters] = injection.args;
+      if (operation === 'verifyEdit') return [{ result: { ok: true, value: { verified: scenario !== 'verification-failed' } } }];
+      if (scenario === 'unsupported-once' && operation === 'validate' && captures === 1) return [{ result: { ok: false, error: 'Unsupported target action.', code: 'UNSUPPORTED_ACTION' } }];
+      if (scenario === 'unsupported-always' && operation === 'validate') return [{ result: { ok: false, error: 'Unsupported target action.', code: 'UNSUPPORTED_ACTION' } }];
       if (scenario === 'detached' && operation === 'validate' && captures === 1) return [{ result: { ok: false, error: 'Target was captured but detached.', code: 'DETACHED_TARGET' } }];
       if (scenario === 'execute-stale' && operation === 'execute' && captures === 1) return [{ result: { ok: false, error: 'Target changed before dispatch.', code: 'TARGET_CHANGED', dispatched: false } }];
       if (scenario === 'execute-consumed' && operation === 'execute') return [{ result: { ok: false, error: 'Handler changed target after command started.', code: 'TARGET_CHANGED', dispatched: true } }];

@@ -10,6 +10,8 @@ The extension captures the active page, sends the latest filtered snapshot, orig
 
 Empty snapshots wait up to ten seconds for controls. Unknown references and stale targets rejected before dispatch can trigger two fresh-DOM replans, within a thirteen-model-call limit. Dispatched or uncertain commands are never replayed. DOM diagnostics explain suppression, offscreen controls, clipping, modal exclusion and output-budget omissions.
 
+Editing supports native text fields and standard plain-text contenteditable hosts using actions advertised on each snapshot row. ClickFlow verifies replacement text locally after settling, without another model call. If the change is reverted, detached or unconfirmed, it stops with an unconfirmed edit instead of replaying it. Unsupported action/target combinations rejected before focus can use screenshot-assisted recovery. See `/tests/compose-demo.html` for a local draft fixture with no send action and `/tests/editing.html` for browser checks.
+
 ## Local preview
 
 Use Node.js 22.9 or newer. From this folder:

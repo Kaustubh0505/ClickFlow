@@ -10,7 +10,7 @@
   function capture(step = 1) {
     const snapshot = globalThis.RelayDOM.capture();
     const snapshotId = crypto.randomUUID();
-    retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false };
+    retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false, edits: new Map() };
     console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
     console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
     return { snapshotId, snapshotText: snapshot.text, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: document.activeElement?.getAttribute('aria-label') || document.activeElement?.id || document.activeElement?.tagName || '' };
@@ -24,7 +24,7 @@
     if (!retained || retained.snapshotId !== snapshotId || retained.href !== location.href || retained.finished) throw failure('SNAPSHOT_CHANGED', 'The page or snapshot changed.');
     return retained;
   }
-  function target(run, command) {
+  function target(run, command, afterFocus = false) {
     if (!controlLine(run.snapshot.text, command.id)) throw failure('UNKNOWN_REFERENCE', `Reference ${command.id} was not present in the captured snapshot.`);
     const node = run.snapshot.getElement(command.id);
     if (!node) throw failure('DETACHED_TARGET', `Target ${command.id} was captured but has since been detached.`);
@@ -33,11 +33,13 @@
     for (let i = 1; i <= fresh.stats.includedControls; i++) {
       if (fresh.getElement(`e${i}`) === node) { freshId = `e${i}`; break; }
     }
-    if (!freshId || identity(controlLine(fresh.text, freshId)) !== identity(controlLine(run.snapshot.text, command.id))) throw failure('TARGET_CHANGED', `Target ${command.id} changed or is no longer visible.`);
+    const comparable = (line) => afterFocus ? identity(line)?.replace(/\s(?:expanded|collapsed)(?=\s|$)/g, '') : identity(line);
+    if (!freshId || comparable(controlLine(fresh.text, freshId)) !== comparable(controlLine(run.snapshot.text, command.id))) throw failure('TARGET_CHANGED', `Target ${command.id} changed or is no longer visible.`);
     if (node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true') throw new Error(`Target ${command.id} is disabled.`);
     if (['type', 'fill', 'clear', 'selectText'].includes(command.action)) {
-      const supported = node instanceof HTMLTextAreaElement || (node instanceof HTMLInputElement && ['text', 'search', 'email', 'url', 'tel'].includes(node.type));
-      if (!supported || node.readOnly || node.getAttribute('aria-readonly') === 'true') throw new Error(`Target ${command.id} is not a supported editable text field.`);
+      const capabilities = RelayDOM.getCapabilities(node);
+      if (capabilities.readonly) throw new Error(`Target ${command.id} is readonly.`);
+      if (!capabilities.actions.includes(command.action)) throw failure('UNSUPPORTED_ACTION', `Target ${command.id} does not support ${command.action}. Use its advertised editing actions.`);
     } else if (['check', 'uncheck'].includes(command.action)) {
       if (!(node instanceof HTMLInputElement) || node.type !== 'checkbox') throw new Error('check/uncheck require a native checkbox.');
     } else if (command.action === 'selectOption') {
@@ -67,18 +69,39 @@
     run.next++;
     if (run.next === run.commands.length) run.finished = true;
     if (['type', 'fill', 'clear'].includes(command.action)) {
+      const expected = normalize(command.action === 'clear' ? '' : command.text);
       node.focus();
-      target(run, command); // A focus handler may replace, hide or disable the control.
-      const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, command.action === 'clear' ? '' : command.text);
-      node.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: command.text }));
-      node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      target(run, command, true); // Focus may expand a combobox, but must not replace/hide/disable it.
+      const eventOptions = { bubbles: true, composed: true, inputType: command.action === 'clear' ? 'deleteContentBackward' : 'insertText', data: expected };
+      if (!node.dispatchEvent(new InputEvent('beforeinput', { ...eventOptions, cancelable: true }))) throw failure('EDIT_CANCELLED', 'The page canceled the requested edit.');
+      target(run, command, true);
+      const editor = RelayDOM.getCapabilities(node).editor;
+      run.edits.set(index, { node, expected, editor });
+      if (editor === 'contenteditable') {
+        const fragment = document.createDocumentFragment();
+        expected.split('\n').forEach((line, position) => {
+          if (position) fragment.append(document.createElement('br'));
+          fragment.append(document.createTextNode(line));
+        });
+        node.replaceChildren(fragment);
+      } else {
+        const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, expected);
+      }
+      node.dispatchEvent(new InputEvent('input', eventOptions));
+      if (editor === 'native') node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     } else if (command.action === 'click') node.click();
     else if (command.action === 'doubleClick') {
       node.click(); node.click(); node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true, detail: 2 }));
     } else if (command.action === 'focus' || command.action === 'selectText') {
-      node.focus(); target(run, command);
-      if (command.action === 'selectText') node.select();
+      node.focus(); target(run, command, true);
+      if (command.action === 'selectText') {
+        if (RelayDOM.getCapabilities(node).editor === 'contenteditable') {
+          const range = document.createRange(); range.selectNodeContents(node);
+          const selection = node.getRootNode().getSelection?.() || window.getSelection();
+          selection.removeAllRanges(); selection.addRange(range);
+        } else node.select();
+      }
     } else if (['check', 'uncheck'].includes(command.action)) {
       if (node.checked !== (command.action === 'check')) node.click();
     } else if (command.action === 'selectOption') {
@@ -96,12 +119,37 @@
 
     return { index, action: command.action, id: command.id, dispatched: true };
   }
+  const normalize = (text) => text.replace(/\r\n?/g, '\n');
+  function plainText(node) {
+    let text = '';
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) text += child.data;
+      else if (child.nodeType === 1) {
+        if (child.localName === 'br') { text += '\n'; continue; }
+        const block = ['div', 'p', 'li', 'pre', 'section'].includes(child.localName);
+        if (block && text && !text.endsWith('\n')) text += '\n';
+        text += plainText(child);
+        if (block && child.nextSibling && !text.endsWith('\n')) text += '\n';
+      }
+    }
+    return text;
+  }
+  function verifyEdit(snapshotId, index) {
+    const run = retained;
+    const edit = run?.edits.get(index);
+    if (!edit || run.snapshotId !== snapshotId || run.href !== location.href || document.visibilityState !== 'visible' || !edit.node.isConnected || edit.node.ownerDocument !== document) return { verified: false };
+    const capabilities = RelayDOM.getCapabilities(edit.node);
+    if (!capabilities.canEdit || capabilities.editor !== edit.editor) return { verified: false };
+    const actual = edit.editor === 'native' ? edit.node.value : plainText(edit.node);
+    return { verified: normalize(actual) === edit.expected };
+  }
   function press(run, key) {
     let node = document.activeElement;
     while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
     const id = Array.from({ length: run.snapshot.stats.includedControls }, (_, index) => `e${index + 1}`).find((ref) => run.snapshot.getElement(ref) === node);
     if (!id) throw new Error('Focus an element from the snapshot before using press.');
     target(run, { action: 'focus', id });
+    if (RelayDOM.getCapabilities(node).editor === 'contenteditable' && !['TAB', 'SHIFT+TAB', 'ESC'].includes(key)) throw failure('UNSUPPORTED_ACTION', 'Use advertised text actions for contenteditable editors; keyboard editing is native-field-only.');
     const editable = node instanceof HTMLTextAreaElement || (node instanceof HTMLInputElement && ['text', 'search', 'email', 'url', 'tel'].includes(node.type));
     if (editable && (node.readOnly || node.getAttribute('aria-readonly') === 'true')) throw new Error('Focused field is readonly.');
     if (key === 'CTRL+A' || key === 'META+A') { if (!editable) throw new Error('Select-all requires an editable text field.'); node.select(); return; }
@@ -160,5 +208,5 @@
       }, 50);
     });
   }
-  globalThis.RelayPage = Object.freeze({ capture, validate, execute, logResponse, settle, viewState });
+  globalThis.RelayPage = Object.freeze({ capture, validate, execute, verifyEdit, logResponse, settle, viewState });
 })();

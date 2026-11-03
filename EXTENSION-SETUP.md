@@ -77,7 +77,7 @@ OpenRouter returns one step decision, using references from the current snapshot
 - Exactly one command per continue response, at most 4,000 command characters. At most ten dispatched commands and thirteen model calls per run, including up to two recovery replans.
 - Double-quoted JSON strings, with a semicolon after every statement.
 - done and blocked require an empty action. blocked requires a reason; reasons are limited to 500 characters.
-- Type replaces text in native text/search/email/url/tel inputs and textareas; at most 2,000 characters per command.
+- Type/fill replace plain text in supported native text/search/email/url/tel inputs, textareas and standard contenteditable hosts; at most 2,000 characters per command. Use only editing actions advertised on the target's snapshot row.
 - No loops, selectors, extra functions, comments, Markdown, arbitrary JavaScript, `eval`, or generated functions.
 - Each action is parsed and its target validated before anything is changed, including after focus handlers run.
 - Commands are tied to the captured snapshot, tab and Chrome document ID. Unknown references, detached/changed targets and pre-dispatch document changes can trigger up to two fresh-DOM replans. Rejected actions are not recorded as completed. Disabled/readonly controls cannot be operated.
@@ -111,7 +111,7 @@ npm test
 
 For real DOM checks, open `http://127.0.0.1:3000/tests/actions.html` and click **Run action checks**. For the extractor suite, open `/tests/extractor.html` and click **Run extractor tests**. `/tests/loop.html` automatically checks fresh references after rerendering and bounded settling waits.
 
-Latest screenshot-recovery checks are in `qa/VISUAL-RECOVERY-REVIEW.md`. A live installed-extension run verified two screenshot-assisted recovery requests and the shared stopping limit; a successful recovery run was interrupted by browser use and remains unverified for this update. Earlier installed-extension local search and live YouTube extraction checks are in `qa/RELIABLE-CAPTURE-REVIEW.md`. Older review files describe prior verification states.
+Latest editing checks are in `qa/EDITING-SUPPORT-REVIEW.md`: 27 automated tests and 68 browser checks pass. An installed-extension compose test was interrupted before running and remains pending. No real Gmail draft was edited or sent. Earlier screenshot-recovery checks are in `qa/VISUAL-RECOVERY-REVIEW.md`; installed-extension local search and live YouTube extraction checks are in `qa/RELIABLE-CAPTURE-REVIEW.md`. Older review files describe prior verification states.
 
 ## Expanded command compatibility
 
@@ -131,7 +131,21 @@ Requests are `{task, snapshotId, snapshotText, history, screenshot?, recoveryCon
 
 Before generation, an empty-control snapshot triggers recapture every 500 ms for up to ten seconds. The panel shows Waiting for page controls. If no controls appear, ClickFlow stops with diagnostics and visible iframe boundaries. Recovery messages show Capturing recovery screenshot — attempt 1 of 2 (or 2 of 2), followed by Replanning. Screenshot context never supplies element references. Each recovery captures a new image; old images are never resent.
 
-## Initial screenshot and Nemotron Super VL
+## Editing capabilities and local verification
+
+The extractor and executor share `RelayDOM.getCapabilities(element)`. Editable rows identify `editor=native`, `editor=contenteditable` or `editor=unsupported` and their supported editing actions. Native editable comboboxes retain empty/filled state. Roles alone do not grant editability, and inline editable descendants are not duplicate targets.
+
+For standard contenteditable hosts, type/fill replace the entire host as plain text (text nodes and line breaks), clear removes its text and selectText uses Selection/Range. Rich formatting is not preserved. Hosts containing noneditable islands or embedded interactive controls are not replaceable. Readonly and disabled fields cannot be edited. Advanced framework editors and trusted-input requirements remain unsupported.
+
+Before changing text, ClickFlow focuses/revalidates the target and dispatches cancelable beforeinput. A canceled event stops the edit. Accepted replacements emit bubbling/composed input events; native fields also retain change events. Once focus or page event handling begins, failures do not trigger automatic replay.
+
+After settling, ClickFlow checks the requested replacement against local DOM text without another model call. It normalizes line endings, keeps actual field contents out of verification results/errors and marks successful edits “text verified.” If the node disappears, navigation interrupts verification or text does not persist, the edit is recorded as unconfirmed and the task stops with “Text change could not be verified.” This verifies local text persistence, not the whole task or a framework's internal model state.
+
+Unsupported action/target combinations rejected before focus use code UNSUPPORTED_ACTION and can consume the existing two screenshot-assisted recovery attempts. The model must choose another supported current target or remain blocked; recovery adds no authority. The `{status, action, reason}` response and four-field backend history entries remain unchanged.
+
+Open `/tests/editing.html` for browser checks. `/tests/compose-demo.html` has recipient, subject and contenteditable body fields with no send action or network submission. Test with: “Prepare a draft for test@example.com, subject Test, body Hello from ClickFlow. Do not send.” Real Gmail draft checks require separate authorization; sending restrictions are unchanged.
+
+## Initial and recovery images
 
 Screenshot-assisted recovery covers unknown references, pre-dispatch detached/changed targets or documents, model-reported blocked decisions (MODEL_BLOCKED), and rejected repeats on an unchanged page (NO_PROGRESS). All cases share two recovery attempts per task. Recovery context carries the rejected proposal and failure reason, while completed/uncertain history remains unchanged. Persistent recovery-attempt details are shown in the panel.
 

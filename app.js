@@ -125,7 +125,7 @@ function renderExecution() {
   if (execution.completed?.length) {
     root.append(element('h3', 'execution-label', 'Dispatched commands'));
     const list = element('ol', 'execution-list');
-    for (const command of execution.completed) list.append(element('li', '', `${command.command || command.action} — ${command.outcome || 'dispatched'}${command.target ? ` · ${command.target}` : ''}`));
+    for (const command of execution.completed) list.append(element('li', '', `${command.command || command.action} — ${command.outcome || 'dispatched'}${command.editVerified === true ? ' · text verified' : ''}${command.target ? ` · ${command.target}` : ''}`));
     root.append(list);
   }
   if (execution.pending) root.append(element('p', 'plan-notice', `${execution.pending.action}("${execution.pending.id}") has no confirmed dispatch result yet.`));

@@ -31,6 +31,10 @@ Only `snapshot.text` needs to go to the LLM. DOM references remain in the return
 
 `stats.rejections` counts control exclusions by `outsideModal`, `hidden` (suppressed or invisible), `offscreen` (including absent/zero-area rectangles), `ancestorClipped`, and `budget`. Counts follow the filtering pipeline and do not count optional context. Root overflow is evaluated at viewport bounds; when HTML body overflow is propagated from a visible-overflow document root, the body's own content box is not used to clip descendants. Ordinary containers still apply ancestor clipping. `/tests/root-overflow.html` reproduces a visible application beneath a zero-height body.
 
+Editable rows now include `editor=native|contenteditable|unsupported` and an `actions=` editing-action list. Native editable comboboxes include empty/filled state without their entered values. `RelayDOM.getCapabilities(element)` exposes the shared, read-only classifier used by the extractor and executor: `{editor, canEdit, disabled, readonly, actions}` (`editor=none` for unrelated controls). Role alone never makes an element editable. Supported fields advertise `type,fill,clear,selectText,focus`; disabled and readonly fields omit editing actions.
+
+Standard contenteditable hosts support plain-text replacement. Inline editable descendants are not separate targets; protected `contenteditable=false` regions or embedded interactive descendants make the host unsupported for replacement. Input/textarea and contenteditable text is still omitted from the filtered output. These are DOM-based capabilities, not guarantees that a framework's internal editor state or trusted-event requirements can be controlled.
+
 ## Options and limits
 
 ```js
