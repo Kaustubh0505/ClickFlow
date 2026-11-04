@@ -8,6 +8,7 @@ const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js',
 files.set('/', 'index.html');
 files.set('/tabs-controller.js', 'tabs-controller.js');
 files.set('/provider-settings.js', 'provider-settings.js');
+for (const file of ['tests/viewport.html', 'tests/viewport-browser.js']) files.set(`/${file}`, file);
 for (const file of ['tests/tabs-start.html', 'tests/tabs-destination.html', 'tests/tabs-destination.js']) files.set(`/${file}`, file);
 for (const file of ['tests/editing.html', 'tests/editing-browser.js', 'tests/compose-demo.html', 'tests/compose-demo.js']) files.set(`/${file}`, file);
 for (const file of ['tests/recovery-demo.html', 'tests/recovery-demo.js']) files.set(`/${file}`, file);

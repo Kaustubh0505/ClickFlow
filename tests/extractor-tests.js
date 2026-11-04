@@ -146,11 +146,11 @@ async function runTests() {
     const small = snapshot({ maxChars: 128 }); includes(small.text, 'Priority action'); excludes(small.text, 'heading ');
   });
 
-  await test('Default 150-control limit and long name/description bounds', () => {
+  await test('Default 80-control limit and long name/description bounds', () => {
     mount('<div style="display:flex;flex-wrap:wrap">' + '<button style="padding:0;height:12px;width:12px;font-size:8px">X</button>'.repeat(160) + '</div>');
-    const many = snapshot(); assert(many.stats.includedControls === 150 && many.stats.truncated, 'Default 150-control cap not applied');
+    const many = snapshot(); assert(many.stats.includedControls === 80 && many.stats.truncated, 'Default 80-control cap not applied');
     mount('<button aria-label="' + 'N'.repeat(300) + '" aria-description="' + 'D'.repeat(300) + '"></button>');
-    const long = snapshot(); includes(long.text, '…'); excludes(long.text, 'N'.repeat(161)); excludes(long.text, 'D'.repeat(101)); assert(long.stats.clippedFields >= 2 && long.stats.truncated, 'Field clipping not reported');
+    const long = snapshot(); includes(long.text, '…'); excludes(long.text, 'N'.repeat(101)); excludes(long.text, 'D'.repeat(61)); assert(long.stats.clippedFields >= 2 && long.stats.truncated, 'Field clipping not reported');
   });
 
   await test('Page text is quoted and cannot inject new structural lines', () => {

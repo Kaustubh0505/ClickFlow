@@ -1,0 +1,43 @@
+{
+  "balanced": {
+    "scannedElements": 174,
+    "rejections": {
+      "hidden": 1,
+      "offscreen": 1,
+      "ancestorClipped": 0,
+      "occluded": 0,
+      "outsideModal": 0,
+      "budget": 80
+    },
+    "candidateControls": 162,
+    "includedControls": 80,
+    "omittedCandidates": 82,
+    "includedContext": 0,
+    "omittedByBudget": 80,
+    "clippedFields": 0,
+    "uninspectedFrames": 0,
+    "outputChars": 1418,
+    "truncated": true
+  },
+  "legacyBudget": {
+    "scannedElements": 174,
+    "rejections": {
+      "hidden": 1,
+      "offscreen": 1,
+      "ancestorClipped": 0,
+      "occluded": 0,
+      "outsideModal": 0,
+      "budget": 10
+    },
+    "candidateControls": 162,
+    "includedControls": 150,
+    "omittedCandidates": 12,
+    "includedContext": 0,
+    "omittedByBudget": 10,
+    "clippedFields": 0,
+    "uninspectedFrames": 0,
+    "outputChars": 2659,
+    "truncated": true
+  },
+  "rawHTMLChars": 15029
+}

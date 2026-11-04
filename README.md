@@ -77,10 +77,14 @@ The unit suite uses fixture responses for all providers and mocked Chrome APIs. 
 
 ## Standalone extractor
 
+Default captures are capped at **80 exposed viewport controls / 6,000 characters**. Overlay hit tests exclude covered controls; text-node clipping avoids collecting offscreen descendant text from visible wrappers. Names, descriptions and DOM IDs have separate caps, with at most eight context lines / 600 characters. Hidden associated labels may still supply a short accessible name for a visible control. Local registry bindings and editing capabilities remain intact. The filter is a DOM-based approximation rather than screenshot analysis.
+
+`/tests/viewport.html` checks occlusion, clipped text, shadows, scrolling and compact budgets. The console reports `occluded` alongside existing rejection reasons. Smaller snapshots reduce text-token use; provider request-count quotas, execution history, tab context and screenshot policy are unchanged.
+
 The preview loads `dom-extractor.js`. Load that script in another document, or use it through the extension's isolated content world:
 
 ```js
-const snapshot = RelayDOM.capture({ maxElements: 150, maxChars: 12000 });
+const snapshot = RelayDOM.capture({ maxElements: 80, maxChars: 6000 });
 console.log(snapshot.text);
 console.log(snapshot.stats);
 const element = snapshot.getElement('e1');

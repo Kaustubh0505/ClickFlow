@@ -88,6 +88,10 @@ test('Provider validation, missing credentials and invalid model names do not in
   await assert.rejects(generateScript(request, { geminiApiKey: 'fixture', geminiModel: '../models/other?key=bad', fetchImpl }), /GEMINI_MODEL/);
   assert.equal(calls, 0);
 });
+test('Backend retains the 12000-character compatibility ceiling for older snapshot clients', () => {
+  validateRequest({ ...request, snapshotText: request.snapshotText + ' '.repeat(7000) });
+  assert.throws(() => validateRequest({ ...request, snapshotText: request.snapshotText + ' '.repeat(12001) }), /12,000 characters/);
+});
 test('Gemini HTTP, quota, network and JSON errors are provider-specific and never fall back', async () => {
   for (const [response, message] of [
     [{ ok: false, status: 429 }, /Google Gemini rate limit/],
