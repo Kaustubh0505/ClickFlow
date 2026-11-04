@@ -86,6 +86,14 @@ Silently verify every command, argument, reference, command limit, and output-fo
 export class APIError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
+export const defaultModels = Object.freeze({ openrouter: 'nvidia/nemotron-3.5-super-vl:free', gemini: 'gemini-3.8-flash', groq: 'qwen/qwen3.8-27b' });
+export function providerConfiguration({ apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, groqApiKey, groqModel = defaultModels.groq } = {}) {
+  return { providers: [
+    { id: 'openrouter', name: 'OpenRouter', model, configured: Boolean(apiKey?.trim()) },
+    { id: 'gemini', name: 'Google Gemini (direct)', model: geminiModel, configured: Boolean(geminiApiKey?.trim()) },
+    { id: 'groq', name: 'Groq (direct)', model: groqModel, configured: Boolean(groqApiKey?.trim()) },
+  ] };
+}
 function validateTabContext(body) {
   if (body.tabs === undefined) {
     if (body.activeTabRef !== undefined || body.navigationTargets !== undefined || body.contextChange !== undefined) throw new APIError(400, 'Tab context requires an enabled tab inventory.');
@@ -110,6 +118,7 @@ export function validateRequest(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.task !== 'string' || !body.task.trim() || body.task.length > 2000 || typeof body.snapshotId !== 'string' || !/^[\w-]{1,100}$/.test(body.snapshotId) || typeof body.snapshotText !== 'string' || !body.snapshotText.trim() || body.snapshotText.length > 12000) {
     throw new APIError(400, 'Provide a task (up to 2,000 characters), snapshotId, and snapshotText (up to 12,000 characters).');
   }
+  if (body.provider !== undefined && !['openrouter', 'gemini', 'groq'].includes(body.provider)) throw new APIError(400, 'Unknown provider. Choose openrouter, gemini or groq.');
   if (body.history !== undefined && (!Array.isArray(body.history) || body.history.length > 10 || body.history.some((entry) => !entry || typeof entry !== 'object' || Object.keys(entry).sort().join(',') !== 'command,outcome,target,url' || typeof entry.command !== 'string' || entry.command.length > 4000 || typeof entry.target !== 'string' || entry.target.length > 500 || !['dispatched', 'unconfirmed'].includes(entry.outcome) || typeof entry.url !== 'string' || entry.url.length > 4096))) throw new APIError(400, 'Invalid execution history.');
   validateTabContext(body);
   if (body.recoveryContext !== undefined) {
@@ -126,10 +135,13 @@ export function validateRequest(body) {
     if (body.history?.length && !body.recoveryContext && !body.contextChange) throw new APIError(400, 'Screenshots are only accepted on the initial request, on recovery, or after a validated tab transition.');
   }
 }
-export async function generateScript(body, { apiKey, model = 'nvidia/nemotron-3.5-super-vl:free', fetchImpl = fetch, timeoutMs = 120000, signal } = {}) {
+export async function generateScript(body, { apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, groqApiKey, groqModel = defaultModels.groq, fetchImpl = fetch, timeoutMs = 120000, signal } = {}) {
   validateRequest(body);
-  if (!apiKey) throw new APIError(503, 'OPENROUTER_API_KEY is missing from the ClickFlow server environment.');
-  if (!/^[a-zA-Z0-9._:/-]+$/.test(model)) throw new APIError(503, 'OPENROUTER_MODEL is invalid.');
+  const gemini = body.provider === 'gemini', groq = body.provider === 'groq', providerName = gemini ? 'Google Gemini' : groq ? 'Groq' : 'OpenRouter';
+  const selectedKey = gemini ? geminiApiKey : groq ? groqApiKey : apiKey, selectedModel = gemini ? geminiModel : groq ? groqModel : model;
+  const envPrefix = gemini ? 'GEMINI' : groq ? 'GROQ' : 'OPENROUTER';
+  if (!selectedKey?.trim()) throw new APIError(503, `${envPrefix}_API_KEY is missing from the ClickFlow server environment.`);
+  if (!(gemini ? /^[a-zA-Z0-9._-]+$/ : /^[a-zA-Z0-9._:/-]+$/).test(selectedModel)) throw new APIError(503, `${envPrefix}_MODEL is invalid.`);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
@@ -138,38 +150,55 @@ export async function generateScript(body, { apiKey, model = 'nvidia/nemotron-3.
   const text = JSON.stringify({ task: body.task.trim(), pageSnapshot: body.snapshotText, availableReferences: globalThis.RelayScript.references(body.snapshotText), tabs: body.tabs || [], activeTabRef: body.activeTabRef || null, navigationTargets: body.navigationTargets || [], contextChange: body.contextChange || null, recoveryContext: body.recoveryContext || null, executionHistory: body.history || [], executorCapabilities: { supportedActions: globalThis.RelayScript.supportedActions.filter((action) => body.tabs?.length || !['switchTab', 'openTab'].includes(action)), supportedKeys: globalThis.RelayScript.supportedKeys, maxCommands: 1, remainingActions: 10 - (body.history?.length || 0), confirmationAvailable: false, limitations: 'Native text fields and standard plain-text contenteditable hosts using their advertised actions. Post-edit DOM text verification is local. Keyboard editing only supports native fields. Synthetic events. Tab actions only when advertised, using current tab references and navigationTargets. No clipboard, existing-tab navigation, closing tabs, uploads, drag-and-drop or coordinate actions. Return one action; the host captures fresh DOM for the next decision.' } });
   const content = body.screenshot ? [{ type: 'text', text }, { type: 'image_url', image_url: { url: body.screenshot } }] : text;
   try {
-    const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${apiKey}` }, signal: controller.signal,
-      body: JSON.stringify({
-        model,
+    const response = await fetchImpl(gemini ? `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent` : groq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(gemini ? { 'x-goog-api-key': selectedKey } : { Authorization: `Bearer ${selectedKey}` }) }, signal: controller.signal,
+      body: JSON.stringify(gemini ? {
+        systemInstruction: { parts: [{ text: instruction }] },
+        contents: [{ role: 'user', parts: [{ text }, ...(body.screenshot ? [{ inlineData: { mimeType: 'image/jpeg', data: body.screenshot.slice(23) } }] : [])] }],
+        generationConfig: { maxOutputTokens: 4096, responseMimeType: 'application/json', responseJsonSchema: {
+          type: 'object', properties: { status: { type: 'string', enum: ['continue', 'done', 'blocked'] }, action: { type: 'string' }, reason: { type: 'string', maxLength: 500 } },
+          required: ['status', 'action', 'reason'], additionalProperties: false,
+        } },
+      } : {
+        model: selectedModel,
         messages: [{ role: 'system', content: instruction }, { role: 'user', content }],
-        max_tokens: 4096, stream: false,
+        ...(groq ? { max_completion_tokens: 4096, response_format: { type: 'json_object' } } : { max_tokens: 4096 }), stream: false,
       }),
     });
     // Never forward raw provider errors: they may include request details.
-    if (!response.ok) throw new APIError(response.status === 429 ? 429 : 502, response.status === 429 ? 'OpenRouter rate limit reached. Try again later.' : `OpenRouter returned HTTP ${response.status}. Check the API key, model, and account access.`);
+    if (!response.ok) throw new APIError(response.status === 429 ? 429 : 502, response.status === 429 ? `${providerName} rate limit reached. Try again later.` : `${providerName} returned HTTP ${response.status}. Check the API key, model, and account access.`);
     let data;
     try { data = await response.json(); } catch (error) {
       // Aborting while reading the body must reach the timeout handler below.
       if (controller.signal.aborted) throw error;
-      if (error instanceof SyntaxError) throw new APIError(502, 'OpenRouter returned invalid or incomplete JSON. No commands were executed.');
-      throw new APIError(502, 'The connection to OpenRouter was interrupted while reading its response. No commands were executed.');
+      if (error instanceof SyntaxError) throw new APIError(502, `${providerName} returned invalid or incomplete JSON. No commands were executed.`);
+      throw new APIError(502, `The connection to ${providerName} was interrupted while reading its response. No commands were executed.`);
     }
     if (controller.signal.aborted) throw new Error('Response deadline exceeded');
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new APIError(502, 'OpenRouter returned an invalid response object. No commands were executed.');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new APIError(502, `${providerName} returned an invalid response object. No commands were executed.`);
     if (data.error) {
       const rateLimited = Number(data.error.code) === 429;
-      throw new APIError(rateLimited ? 429 : 502, rateLimited ? 'OpenRouter rate limit reached. Try again later.' : 'OpenRouter reported a provider failure. No commands were executed.');
+      throw new APIError(rateLimited ? 429 : 502, rateLimited ? `${providerName} rate limit reached. Try again later.` : `${providerName} reported a provider failure. No commands were executed.`);
     }
-    const candidate = data.choices?.[0];
-    if (data.error || !candidate || candidate.finish_reason !== 'stop') throw new APIError(502, 'OpenRouter returned a blocked or incomplete response. No commands were executed.');
-    const message = candidate.message;
-    if (!message || typeof message.content !== 'string' || message.refusal || message.tool_calls?.length) throw new APIError(502, 'OpenRouter returned unsupported content.');
-    const script = message.content;
+    let script;
+    if (gemini) {
+      const candidate = data.candidates?.[0];
+      const blocked = data.promptFeedback?.blockReason && data.promptFeedback.blockReason !== 'BLOCK_REASON_UNSPECIFIED';
+      if (blocked || !candidate || candidate.finishReason !== 'STOP' || (Array.isArray(candidate.safetyRatings) && candidate.safetyRatings.some(rating => rating.blocked === true))) throw new APIError(502, 'Google Gemini returned a blocked or incomplete response. No commands were executed.');
+      const parts = candidate.content?.parts;
+      if (!Array.isArray(parts) || !parts.length || parts.some(part => !part || typeof part.text !== 'string' || Object.keys(part).some(key => !['text', 'thought', 'thoughtSignature'].includes(key)) || (part.thought !== undefined && typeof part.thought !== 'boolean'))) throw new APIError(502, 'Google Gemini returned unsupported content.');
+      script = parts.filter(part => !part.thought).map(part => part.text).join('');
+    } else {
+      const candidate = data.choices?.[0];
+      if (!candidate || candidate.finish_reason !== 'stop') throw new APIError(502, `${providerName} returned a blocked or incomplete response. No commands were executed.`);
+      const message = candidate.message;
+      if (!message || typeof message.content !== 'string' || message.refusal || message.tool_calls?.length || message.function_call) throw new APIError(502, `${providerName} returned unsupported content.`);
+      script = message.content;
+    }
     let parsed;
     try { parsed = globalThis.RelayScript.parseDecision(script); }
     catch (error) {
-      const failure = new APIError(502, `OpenRouter did not return a valid ClickFlow script: ${error.message}`);
+      const failure = new APIError(502, `${providerName} did not return a valid ClickFlow script: ${error.message}`);
       failure.script = script;
       throw failure;
     }
@@ -177,11 +206,11 @@ export async function generateScript(body, { apiKey, model = 'nvidia/nemotron-3.
     catch (error) { throw Object.assign(new APIError(422, error.message), { code: 'UNKNOWN_REFERENCE', script, action: parsed.action }); }
     try { globalThis.RelayScript.validateBrowserActions(parsed.commands, body); }
     catch (error) { throw Object.assign(new APIError(422, error.message), { code: error.code, script, action: parsed.action }); }
-    return { snapshotId: body.snapshotId, status: parsed.status, action: parsed.action, reason: parsed.reason, rawResponse: message.content };
+    return { snapshotId: body.snapshotId, status: parsed.status, action: parsed.action, reason: parsed.reason, rawResponse: script };
   } catch (error) {
     if (signal?.aborted) throw new APIError(499, 'ClickFlow request cancelled.');
     if (error instanceof APIError) throw error;
-    if (controller.signal.aborted) throw new APIError(504, `OpenRouter request timed out after ${timeoutMs / 1000} seconds while waiting for the complete response. No commands were executed.`);
-    throw new APIError(502, 'Could not connect to OpenRouter. Check the server network connection.');
+    if (controller.signal.aborted) throw new APIError(504, `${providerName} request timed out after ${timeoutMs / 1000} seconds while waiting for the complete response. No commands were executed.`);
+    throw new APIError(502, `Could not connect to ${providerName}. Check the server network connection.`);
   } finally { clearTimeout(timeout); signal?.removeEventListener('abort', cancel); }
 }

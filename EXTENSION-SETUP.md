@@ -1,6 +1,6 @@
-# Run ClickFlow with OpenRouter in Google Chrome
+# Run ClickFlow with OpenRouter, Google Gemini or Groq
 
-ClickFlow includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks OpenRouter for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
+ClickFlow includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks the selected provider for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
 
 ## 1. Load the extension
 
@@ -19,6 +19,23 @@ ClickFlow includes a Manifest V3 Chrome extension and a local Node server. It ca
 The Codex in-app browser is useful for the local fixtures, but the unpacked extension must be loaded in Google Chrome.
 
 ## 2. Configure the local server
+
+For Groq, add `GROQ_API_KEY` and optionally `GROQ_MODEL=qwen/qwen3.8-27b` to your existing `.env`. Get a key from the [Groq console](https://console.groq.com/keys), restart the backend and reload ClickFlow. Choose Settings → Model provider → Groq (direct). The default model is a preview model supporting text and images; account availability and rate limits apply. It uses Groq directly, with the key kept on the backend. A missing key blocks starting Groq tasks. The API provider value is `groq`; all existing execution, image, timeout and recovery limits still apply. The selected provider remains locked during each run, with no automatic fallback or retries.
+
+For direct Gemini, add these variables to your existing `.env`, preserving your OpenRouter key and extension ID:
+
+```dotenv
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+Create the key in [Google AI Studio](https://aistudio.google.com/apikey). After restarting the backend and reloading ClickFlow, open Settings → Model provider → Google Gemini (direct). Settings reads only provider/model metadata and whether keys exist; keys never enter the extension. It refreshes on startup and whenever Settings opens. If a key is missing, set it, restart the backend and reopen Settings. A connection failure disables Run until provider metadata loads. The localhost panel remains a UI preview.
+
+OpenRouter stays the default until you choose another provider. The selection is remembered locally and locked while a task runs, including access waits. There is no automatic provider fallback or retry. Google Gemini uses its own quota and account access; selecting it does not imply unlimited or free inference. GEMINI_MODEL can override the default with a text/image-capable Gemini model.
+
+The backend uses Google's `generateContent` REST API with header-only credentials, the shared system instruction, structured JSON output and inline JPEG parts when required. Both providers pass through the same response, reference and action validation. Blocked, truncated, non-text, malformed or invalid responses do not execute. Errors identify Google Gemini or OpenRouter as appropriate. Request deadlines remain 120 seconds server-side and 125 seconds in the extension.
+
+`GET /api/llm/config` returns `{providers:[{id,name,model,configured},...]}` only to the configured extension origin. Chrome may omit Origin on extension GET requests, so the panel uses a read-only POST alias with the same strict origin restriction. Neither API keys nor raw environment data are returned. `POST /api/llm/script` accepts optional provider (`openrouter`, `gemini` or `groq`), defaulting to OpenRouter for older clients. No browser host permissions or runtime dependencies are added.
 
 Use Node.js 22.9 or newer. No dependency installation is needed.
 
@@ -102,7 +119,7 @@ After changing extension source files, click **Reload** on its card in `chrome:/
 
 ## Checks
 
-Optional tab mode: after reloading the extension, click **Enable tab actions** in the panel and accept Chrome's optional permission prompt if you want this feature. Chrome labels it “Read your browsing history”; the extension requests tabs metadata access, not the separate history API. Current-window tab titles and origins will be sent to OpenRouter. Denial or **Disable tab actions** preserves single-tab operation. Chrome's [tabs permission](https://developer.chrome.com/docs/extensions/reference/api/tabs) provides discovery metadata, not DOM injection access. The [window-global side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel) keeps the same task alive across requested switches.
+Optional tab mode: after reloading the extension, click **Enable tab actions** in the panel and accept Chrome's optional permission prompt if you want this feature. Chrome labels it “Read your browsing history”; the extension requests tabs metadata access, not the separate history API. Current-window tab titles and origins will be sent to the selected provider, as named in the panel. Denial or **Disable tab actions** preserves single-tab operation. Chrome's [tabs permission](https://developer.chrome.com/docs/extensions/reference/api/tabs) provides discovery metadata, not DOM injection access. The [window-global side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel) keeps the same task alive across requested switches.
 
 For a local check, open `/tests/tabs-start.html` and `/tests/tabs-destination.html` in the same Chrome window. Ask “Switch to the ClickFlow tab destination tab and click Finish demo.” To test opening, close only your disposable destination fixture tab and ask “Open http://127.0.0.1:3000/tests/tabs-destination.html in a new tab and click Finish demo.” On **Awaiting page access**, click ClickFlow's toolbar icon on the exact destination; injection must succeed before the task resumes. Stop stays available, and no model calls run while waiting. Wrong-tab grants do not resume the run; unexpected tab/window changes, closure and permission revocation stop it.
 
@@ -115,11 +132,11 @@ npm run check
 npm test
 ```
 
-`npm test` uses fixture responses and mock Chrome APIs, without calling OpenRouter. It covers parser rejection, server request/response handling, origin restriction, timeouts, tab/document changes and partial dispatch reporting.
+`npm test` uses fixture responses for all providers and mock Chrome APIs, without calling any provider. It covers parser rejection, server request/response handling, origin restriction, timeouts, tab/document changes and partial dispatch reporting.
 
 For real DOM checks, open `http://127.0.0.1:3000/tests/actions.html` and click **Run action checks**. For the extractor suite, open `/tests/extractor.html` and click **Run extractor tests**. `/tests/loop.html` automatically checks fresh references after rerendering and bounded settling waits.
 
-Latest tab-action checks are in `qa/TAB-ACTIONS-REVIEW.md`. Earlier editing checks are in `qa/EDITING-SUPPORT-REVIEW.md`: 27 automated tests and 68 browser checks pass. An installed-extension compose test was interrupted before running and remains pending. No real Gmail draft was edited or sent. Earlier screenshot-recovery checks are in `qa/VISUAL-RECOVERY-REVIEW.md`; installed-extension local search and live YouTube extraction checks are in `qa/RELIABLE-CAPTURE-REVIEW.md`. Older review files describe prior verification states.
+Latest provider checks are in `qa/GEMINI-PROVIDER-REVIEW.md`. Earlier tab-action checks are in `qa/TAB-ACTIONS-REVIEW.md`. Earlier editing checks are in `qa/EDITING-SUPPORT-REVIEW.md`: 27 automated tests and 68 browser checks pass. An installed-extension compose test was interrupted before running and remains pending. No real Gmail draft was edited or sent. Earlier screenshot-recovery checks are in `qa/VISUAL-RECOVERY-REVIEW.md`; installed-extension local search and live YouTube extraction checks are in `qa/RELIABLE-CAPTURE-REVIEW.md`. Older review files describe prior verification states.
 
 ## Expanded command compatibility
 
@@ -135,7 +152,7 @@ The model now returns exactly one JSON object, such as:
 {"status":"done","action":"","reason":"The page shows search results for headphones."}
 ```
 
-Requests are `{task, snapshotId, snapshotText, history, screenshot?, recoveryContext?, tabs?, activeTabRef?, navigationTargets?, contextChange?}`. The initial request, each recovery and each successful tab transition include a fresh JPEG data URL; ordinary same-tab continuations omit it. The backend forwards multipart text/image content for initial, recovery and validated tab-transition requests, and text alone on ordinary same-tab continuations. A valid recoveryContext requires a screenshot, even when completed history is present. History entries are `{command, target, outcome, url}`, with outcome dispatched or unconfirmed, limited to ten entries. Recovery context is `{code, message, action}` for an action rejected before dispatch; it never appears as completed history. The backend derives availableReferences from real snapshot control lines and includes them in the model payload. The local endpoint returns `{snapshotId, status, action, reason, rawResponse}`. Backend and extension validate the step schema and reference membership. Invalid references return HTTP 422 with code UNKNOWN_REFERENCE; snapshots without controls return NO_CONTROLS before calling the provider unless enabled tab mode has another eligible tab or an allowed navigation target. Malformed JSON, extra keys in the model response, invalid statuses and unsupported or multiple commands are rejected. Both consoles log each fresh DOM, diagnostics and exact raw assistant response labeled by step.
+Requests are `{provider?, task, snapshotId, snapshotText, history, screenshot?, recoveryContext?, tabs?, activeTabRef?, navigationTargets?, contextChange?}`. provider is openrouter, gemini or groq and defaults to openrouter. The initial request, each recovery and each successful tab transition include a fresh JPEG data URL; ordinary same-tab continuations omit it. The backend forwards multipart text/image content for initial, recovery and validated tab-transition requests, and text alone on ordinary same-tab continuations. A valid recoveryContext requires a screenshot, even when completed history is present. History entries are `{command, target, outcome, url}`, with outcome dispatched or unconfirmed, limited to ten entries. Recovery context is `{code, message, action}` for an action rejected before dispatch; it never appears as completed history. The backend derives availableReferences from real snapshot control lines and includes them in the model payload. The local endpoint returns `{snapshotId, status, action, reason, rawResponse}`. Backend and extension validate the step schema and reference membership. Invalid references return HTTP 422 with code UNKNOWN_REFERENCE; snapshots without controls return NO_CONTROLS before calling the provider unless enabled tab mode has another eligible tab or an allowed navigation target. Malformed JSON, extra keys in the model response, invalid statuses and unsupported or multiple commands are rejected. Both consoles log each fresh DOM, diagnostics and exact raw assistant response labeled by step.
 
 Unless eligible tab planning is available, an empty-control snapshot triggers recapture every 500 ms for up to ten seconds. The panel shows Waiting for page controls. If no controls appear, ClickFlow stops with diagnostics and visible iframe boundaries. Recovery messages show Capturing recovery screenshot — attempt 1 of 2 (or 2 of 2), followed by Replanning. Screenshot context never supplies element references. Each recovery captures a new image; old images are never resent.
 
@@ -161,10 +178,10 @@ If ambiguity, missing information, unavailable confirmation or unsupported contr
 
 For a synthetic installed-extension check, open `/tests/recovery-demo.html`. Prepare the task “Click the Finish button,” press Start changes on the page, and immediately run the task in ClickFlow. The button is replaced for five seconds and then stabilizes, allowing a detached-reference failure followed by visual recovery. Pause changes can stop replacements manually. Timing can affect whether a recovery is necessary; automated tests deterministically cover success and exhaustion paths.
 
-Nemotron 3.5 Super VL free is used for every step. ClickFlow shows **Capturing screenshot** on the first step. Chrome captures only the visible webpage viewport through the existing activeTab permission. The image is resized without enlarging small images, keeping its aspect ratio and a maximum 1,280-pixel longest edge, then encoded as JPEG at 70% quality. Images over 1 MiB are rejected; API requests are limited to 2 MiB. The backend validates canonical base64 encoding, JPEG boundary markers and byte size. The provider performs image decoding.
+The selected provider is pinned for every step. OpenRouter defaults to Nemotron 3.5 Super VL free; direct Google Gemini defaults to gemini-3.8-flash. ClickFlow shows **Capturing screenshot** on the first step. Chrome captures only the visible webpage viewport through the existing activeTab permission. The image is resized without enlarging small images, keeping its aspect ratio and a maximum 1,280-pixel longest edge, then encoded as JPEG at 70% quality. Images over 1 MiB are rejected; API requests are limited to 2 MiB. The backend validates canonical base64 encoding, JPEG boundary markers and byte size. The provider performs image decoding.
 
 Captured screenshots are neither persisted nor console-logged, added to history, or reused on subsequent requests. They show all visible page content, including visible field values that the DOM extractor omits. Recovery observations include a fresh current screenshot as well as DOM and history; ordinary same-tab continuation steps use current DOM and history alone. Successful tab transitions also require a matching fresh screenshot. Images supplement identification; actions still require current ClickFlow references, never screenshot coordinates. If capture fails or the tab, document, URL, viewport or scroll position changes during capture/preparation, the task stops before calling the model.
 
-Reload the extension, restart the backend, and refresh the target page after upgrading. Tab mode requests optional tabs permission from the panel control; single-tab mode needs no additional permission. The existing OpenRouter key is used. Open `/tests/screenshot.html` for real-browser JPEG preparation checks. Provider availability depends on your OpenRouter account and model routing; HTTP 404 prevents execution and should be checked against account access/model availability.
+Reload the extension, restart the backend, and refresh the target page after upgrading. Tab mode requests optional tabs permission from the panel control; single-tab mode needs no additional permission. The selected provider's server-side key is used. Open `/tests/screenshot.html` for real-browser JPEG preparation checks. Provider availability depends on your OpenRouter account and model routing; HTTP 404 prevents execution and should be checked against account access/model availability.
 
 Restart the local server, reload the extension and refresh the target page after this change. Legacy action-only model responses are no longer accepted by the backend or orchestration loop; the low-level batch parser remains available for standalone runtime checks.

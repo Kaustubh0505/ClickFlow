@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ClickFlow — Browser assistant",
   "version": "0.2.0",
-  "description": "Generate and execute short OpenRouter search and click scripts from a compact page snapshot.",
+  "description": "Generate and execute supported browser actions using OpenRouter, Google Gemini or Groq with compact page context.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "activeTab", "scripting"],
   "optional_permissions": ["tabs"],

@@ -7,8 +7,10 @@
     if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('Open a regular web page and click the ClickFlow toolbar icon on that tab.');
     return tab;
   }
-  async function run(task, onProgress) {
+  async function run(task, onProgress, { provider = 'openrouter' } = {}) {
     if (busy) throw new Error('A task is already running.');
+    if (!['openrouter', 'gemini', 'groq'].includes(provider)) throw new Error('Unknown model provider.');
+    const providerName = provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'OpenRouter';
     busy = true;
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext, contextChange, browserTabs, pinnedWindowId;
@@ -150,11 +152,11 @@
         let body, response;
         try {
           response = await fetch('http://127.0.0.1:3000/api/llm/script', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(recoveryContext ? { recoveryContext } : {}), ...(screenshot ? { screenshot } : {}) }), signal: requestController.signal });
+            body: JSON.stringify({ provider, task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(recoveryContext ? { recoveryContext } : {}), ...(screenshot ? { screenshot } : {}) }), signal: requestController.signal });
           body = await response.json();
         } catch {
           if (controller.signal.aborted) throw new Error(stopReason);
-          throw new Error(requestController.signal.aborted ? 'OpenRouter request timed out.' : 'Cannot read the ClickFlow server response. Check the server on port 3000.');
+          throw new Error(requestController.signal.aborted ? `${providerName} request timed out.` : 'Cannot read the ClickFlow server response. Check the server on port 3000.');
         } finally { screenshot = undefined; clearTimeout(timeout); controller.signal.removeEventListener('abort', abortRequest); }
         await ensureActive();
         contextChange = undefined;
@@ -163,7 +165,7 @@
         if (!response.ok) {
           try { await invoke('logResponse', [raw, step]); } catch { /* Preserve the provider error rather than retrying it as a document change. */ }
           script = typeof body.action === 'string' ? body.action : '';
-          throw Object.assign(new Error(body.error || 'OpenRouter request failed.'), { code: body.code });
+          throw Object.assign(new Error(body.error || `${providerName} request failed.`), { code: body.code });
         }
         await invoke('logResponse', [raw, step]);
         if (body.snapshotId !== snapshot.snapshotId) throw new Error('Response does not match the current snapshot.');

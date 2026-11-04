@@ -7,7 +7,22 @@ let currentView = 'assistant';
 let contextEnabled = true;
 let toastTimer;
 const extension = globalThis.RelayExtension;
+const providerSettings = RelayProviders.create({ preview: !extension, isBusy: () => Boolean(extension?.busy), onChange: () => renderProviderSettings() });
 let execution = null;
+function renderProviderSettings() {
+  const state = providerSettings.state(), selected = providerSettings.selection();
+  $('#model-provider').value = state.selected;
+  $('#model-provider').disabled = Boolean(extension?.busy);
+  const keyName = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
+  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking the local server…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
+  if (extension) {
+    $('.preview-badge').textContent = { gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter' }[selected.id];
+    $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
+    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. API keys stay in the local server. One action runs per step, up to ten commands. Provider quotas apply.`;
+    $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
+  }
+  updateInput();
+}
 try {
   const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
   if (Array.isArray(stored)) savedTasks = stored.filter((task) => task && typeof task.prompt === 'string' && task.prompt.length <= 2000 && typeof task.id === 'string' && typeof task.createdAt === 'number' && typeof task.context === 'boolean').slice(0, 50);
@@ -63,7 +78,7 @@ function setContext(enabled) {
 function updateInput() {
   const input = $('#task-input');
   if (input.value.length > 2000) input.value = input.value.slice(0, 2000);
-  $('#send-button').disabled = !input.value.trim() || Boolean(extension?.busy);
+  $('#send-button').disabled = !input.value.trim() || Boolean(extension?.busy) || Boolean(extension && !providerSettings.ready);
   $('#character-count').hidden = input.value.length < 1800;
   $('#character-count').textContent = `${input.value.length}/2000`;
 }
@@ -199,6 +214,8 @@ $('#task-input').addEventListener('keydown', (event) => {
 $('#task-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const prompt = $('#task-input').value.trim(); if (!prompt || extension?.busy) return;
+  if (extension && !providerSettings.ready) { notify('Open Settings to configure the selected provider or check the local server.'); return; }
+  const provider = providerSettings.selection().id;
   currentTask = { id: crypto.randomUUID(), prompt, context: contextEnabled, createdAt: Date.now() };
   if (extension) execution = { status: 'Reading page', detail: '', completed: [] };
   renderPlan(); switchView('assistant');
@@ -208,13 +225,14 @@ $('#task-form').addEventListener('submit', async (event) => {
     $('#new-task').disabled = true;
     $('#enable-tab-actions').disabled = true;
     document.querySelectorAll('.starter').forEach((button) => { button.disabled = true; });
-    try { await extension.run(prompt, (state) => { execution = state; renderPlan(); updateInput(); }); }
+    try { await extension.run(prompt, (state) => { execution = state; renderPlan(); renderProviderSettings(); }, { provider }); }
     catch (error) { execution = { status: 'Stopped', detail: error.message, completed: [] }; renderPlan(); }
     finally {
       $('#new-task').disabled = false;
       $('#enable-tab-actions').disabled = false;
       document.querySelectorAll('.starter').forEach((button) => { button.disabled = false; });
       updateInput();
+      renderProviderSettings();
     }
   }
 });
@@ -228,7 +246,10 @@ $('#enter-to-send').addEventListener('change', (event) => {
   preferences.enterToSend = event.target.checked;
   try { localStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
 });
-$('#settings-open').addEventListener('click', () => $('#settings-dialog').showModal());
+$('#model-provider').addEventListener('change', (event) => {
+  try { providerSettings.select(event.target.value); } catch (error) { notify(error.message); renderProviderSettings(); }
+});
+$('#settings-open').addEventListener('click', () => { $('#settings-dialog').showModal(); providerSettings.refresh(); });
 for (const selector of ['#settings-close', '#settings-done']) $(selector).addEventListener('click', () => $('#settings-dialog').close());
 $('#settings-dialog').addEventListener('click', (event) => {
   if (event.target === $('#settings-dialog')) {
@@ -260,13 +281,10 @@ if (extension) {
   });
   chrome.permissions.onRemoved.addListener(refreshTabActions);
   refreshTabActions();
-  $('.preview-badge').textContent = 'Nemotron';
   $('.preview-mode').lastChild.textContent = 'Auto execute';
   $('#send-button').setAttribute('aria-label', 'Run task');
   $('#send-button').title = 'Run task';
   $('#plan-view').setAttribute('aria-live', 'polite');
-  $('.footer-meta').replaceChildren(element('span', '', 'Nemotron · One action per step'));
-  $('.settings-info p').textContent = 'Nemotron via OpenRouter generates up to ten supported ClickFlow commands. Commands execute automatically on the active page. Your API key stays in the local server.';
   $('.context-label').textContent = 'Active tab';
   $('#context-toggle').hidden = true;
   $('#remove-context').hidden = true;
@@ -297,3 +315,5 @@ if (extension) {
   chrome.tabs.onUpdated.addListener(refreshTarget);
   refreshTarget();
 }
+renderProviderSettings();
+providerSettings.refresh();

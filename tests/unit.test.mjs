@@ -377,6 +377,17 @@ test('Expanded commands accept ten statements, reject unsupported actions and in
   assert.equal(parse('relay.scroll("down", 500);')[0].distance, 500);
   for (const script of ['relay.uploadFile("e1", "file1");', 'relay.press("CTRL+V");', 'relay.scroll("down", 99);', 'relay.fill("e1", 123);', 'relay.doubleClick("e1");relay.type("e2", "x");']) assert.throws(() => parse(script));
 });
+test('Chosen Gemini provider stays pinned across every step, recovery and same-tab navigation', async () => {
+  for (const scenario of [undefined, 'unknown-once', 'click-navigation', 'limit-with-recovery']) {
+    const context = await bridge(scenario), choice = { provider: 'gemini' };
+    const pending = context.run('search', state => context.progress.push(state), choice);
+    choice.provider = 'openrouter';
+    await pending;
+    assert.ok(context.requests.length > 1);
+    assert.ok(context.requests.every(item => item.provider === 'gemini'));
+    assert.equal(context.progress.at(-1).status, scenario === 'limit-with-recovery' ? 'Stopped' : 'Model reports complete', scenario);
+  }
+});
 
 test('LLM action envelope accepts escaped commands and empty actions, rejecting ambiguous or executable payloads', () => {
   const code = 'relay.fill("e1", "headphones");\nrelay.press("ENTER");';

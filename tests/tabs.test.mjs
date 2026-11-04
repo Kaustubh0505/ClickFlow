@@ -69,7 +69,7 @@ async function harness(options = {}) {
   for (const file of ['relay-script.js', 'tabs-controller.js', 'extension-client.js']) vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'), sandbox);
   api = sandbox.RelayExtension;
   const controller = sandbox.RelayTabs.create({ tab: tabs[0], task: options.task || 'Open https://c.test/', signal: abort.signal });
-  return { tabs, calls, chrome, sandbox, abort, controller, requests, progress, panelEvents, get captures() { return captures; }, get created() { return createCount; }, revoke() { permission = false; chrome.permissions.onRemoved.fire({ permissions: ['tabs'] }); }, run: async (callback) => api.run(options.task || 'Switch to destination', (state) => { progress.push(state); callback?.(state, { chrome, api, options }); }) };
+  return { tabs, calls, chrome, sandbox, abort, controller, requests, progress, panelEvents, get captures() { return captures; }, get created() { return createCount; }, revoke() { permission = false; chrome.permissions.onRemoved.fire({ permissions: ['tabs'] }); }, run: async (callback) => api.run(options.task || 'Switch to destination', (state) => { progress.push(state); callback?.(state, { chrome, api, options }); }, { provider: options.provider }) };
 }
 test('Tab grammar and capability checks reject guessed refs, URLs, schemes and arbitrary code', () => {
   assert.equal(parser.parse('relay.switchTab("t2");')[0].tabRef, 't2');
@@ -224,6 +224,19 @@ test('Ordinary same-tab follow-up stays text-only after a transition', async () 
   assert.deepEqual(h.requests.map(r => Boolean(r.screenshot)), [true, true, false]);
   assert.equal(h.progress.at(-1).completed.length, 2);
   assert.equal(h.progress.at(-1).status, 'Model reports complete');
+});
+test('Direct Gemini selection stays pinned across a tab transition and destination continuation', async () => {
+  const h = await harness({ provider: 'gemini', actions: ['relay.switchTab("t2");', 'relay.click("e1");', ''] }); await h.run();
+  assert.equal(h.progress.at(-1).status, 'Model reports complete');
+  assert.ok(h.requests.every(item => item.provider === 'gemini'));
+  assert.deepEqual(h.requests.map(item => Boolean(item.screenshot)), [true, true, false]);
+  assert.equal(h.requests.at(-1).history.length, 2);
+});
+test('Groq selection stays pinned through tab transition and ordinary continuation', async () => {
+  const h = await harness({ provider: 'groq', actions: ['relay.switchTab("t2");', 'relay.click("e1");', ''] }); await h.run();
+  assert.equal(h.progress.at(-1).status, 'Model reports complete');
+  assert.ok(h.requests.every(item => item.provider === 'groq'));
+  assert.deepEqual(h.requests.map(item => Boolean(item.screenshot)), [true, true, false]);
 });
 test('Provider failures after switching retain partial results and never trigger recovery', async () => {
   const h = await harness({ duringRequest: ({ requests }) => { if (requests.length === 2) throw Error('Network unavailable'); } });
