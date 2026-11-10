@@ -2,7 +2,7 @@
 (() => {
   if (!globalThis.chrome?.storage?.local) return;
   const values = new Map(), listeners = new Set();
-  const keys = ['clickflow-provider', 'clickflow-tab-actions-enabled', 'clickflow-websites', 'relay-ui-enter-to-send'];
+  const keys = ['clickflow-action-animations', 'clickflow-provider', 'clickflow-tab-actions-enabled', 'clickflow-websites', 'relay-ui-enter-to-send'];
   let writes = Promise.resolve();
   const ready = (async () => {
     const stored = await chrome.storage.local.get(null), migration = {};

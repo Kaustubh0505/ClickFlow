@@ -6,7 +6,7 @@ const output = 'dist/clickflow';
 await rm(output, { recursive: true, force: true });
 // Package only extension runtime files. Server credentials, tests and dependencies stay in the project.
 const files = [
-  'automatic-access.js', 'manifest.json', 'background.js', 'task-controller.js', 'extension-client.js', 'tabs-controller.js',
+  'action-visuals.js', 'automatic-access.js', 'manifest.json', 'background.js', 'task-controller.js', 'extension-client.js', 'tabs-controller.js',
   'recovery-context.js', 'provider-settings.js', 'destinations.js', 'relay-script.js', 'screenshot.js',
   'shared-storage.js', 'ui-client.js', 'dom-extractor.js', 'page-runtime.js',
   'index.html', 'styles.css', 'app.js',
