@@ -1,0 +1,230 @@
+body.playground {
+  background: #f7f6f9;
+  color: #302c39;
+}
+.preview-header {
+  height: 87px;
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 48px;
+  border-bottom: 1px solid #e8e4ed;
+}
+.playground-brand {
+  text-decoration: none;
+  color: #302838;
+  font-size: 25px;
+  font-weight: 750;
+  letter-spacing: -1.2px;
+}
+.playground-brand span {
+  color: #6e56cf;
+}
+.preview-pill {
+  font-size: 9px;
+  letter-spacing: 1.3px;
+  color: #91859d;
+  border-left: 1px solid #d9d2e4;
+  padding-left: 24px;
+}
+.preview-header > a:last-child {
+  margin-left: auto;
+  color: #8a7c9b;
+  text-decoration: none;
+  font-size: 11px;
+}
+.playground-main {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 66px 48px 160px;
+}
+.playground-main h1 {
+  font-size: clamp(38px, 4.5vw, 58px);
+  font-weight: 530;
+  line-height: 1.08;
+  letter-spacing: -2.6px;
+  margin: 18px 0;
+}
+.playground-intro {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #857b91;
+  max-width: 470px;
+}
+.playground-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(240px, 1fr);
+  gap: 66px;
+  margin-top: 42px;
+  align-items: start;
+}
+.sample-page {
+  background: #fff;
+  border: 1px solid #e5dfea;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 10px 35px #402b5305;
+}
+.sample-top {
+  padding: 15px 20px;
+  border-bottom: 1px solid #eeeaf3;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  color: #938a9f;
+}
+.sample-top > span:last-child {
+  margin-left: auto;
+  font-size: 8px;
+  letter-spacing: 1px;
+}
+.sample-dot {
+  width: 6px;
+  height: 6px;
+  background: #c4b5df;
+  border-radius: 50%;
+}
+.sample-body {
+  padding: 27px;
+}
+.sample-body h2,
+.state-lab h2 {
+  font-size: 24px;
+  font-weight: 550;
+  letter-spacing: -.8px;
+  margin: 12px 0 8px;
+}
+.sample-body p,
+.state-lab p {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #908598;
+  margin: 0 0 23px;
+}
+.sample-body label {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  font-size: 11px;
+  font-weight: 550;
+  color: #796e86;
+}
+.sample-body input,
+.sample-body textarea {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #e7e1ef;
+  border-radius: 8px;
+  background: #fcfbfe;
+  color: #6a6077;
+  font: 12px/1.5 inherit;
+  resize: vertical;
+}
+.sample-body button {
+  border: 0;
+  border-radius: 8px;
+  background: #ece6f6;
+  color: #725992;
+  padding: 11px 14px;
+  font-size: 11px;
+  margin-top: 18px;
+}
+.sample-body button span {
+  margin-left: 32px;
+}
+.sample-body [role=status] {
+  display: block;
+  font-size: 11px;
+  color: #6d8878;
+  margin-top: 10px;
+}
+.state-lab {
+  padding-top: 12px;
+  max-width: 320px;
+}
+.state-buttons {
+  display: grid;
+  gap: 6px;
+}
+.state-buttons button {
+  display: flex;
+  justify-content: space-between;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #8a7e98;
+  font-size: 12px;
+  text-align: left;
+  padding: 10px 13px;
+  border-radius: 8px;
+}
+.state-buttons button:hover {
+  background: #efebf5;
+}
+.state-buttons button[aria-pressed=true] {
+  background: #ece6f7;
+  border-color: #e3d8f3;
+  color: #6e56cf;
+}
+.state-buttons span {
+  font-size: 9px;
+  color: #b1a3bf;
+}
+.state-lab small {
+  display: block;
+  margin-top: 21px;
+  font-size: 10px;
+  line-height: 1.9;
+  color: #a196ac;
+}
+.playground-footer {
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #9a8fa5;
+  margin-top: 40px;
+}
+.playground-footer a {
+  color: #8a7b9c;
+  text-decoration: none;
+}
+@media (max-width: 760px) {
+  .preview-header {
+    padding: 0 24px;
+    height: 70px;
+    gap: 14px;
+  }
+  .preview-pill {
+    font-size: 8px;
+    padding-left: 14px;
+  }
+  .preview-header > a:last-child {
+    display: none;
+  }
+  .playground-main {
+    padding: 44px 24px 285px;
+  }
+  .playground-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .state-lab {
+    max-width: none;
+  }
+  .state-buttons {
+    grid-template-columns: 1fr 1fr;
+  }
+  .playground-footer {
+    flex-direction: column;
+    line-height: 1.5;
+  }
+  .playground-main h1 {
+    letter-spacing: -1.8px;
+  }
+  .sample-body {
+    padding: 22px;
+  }
+}
