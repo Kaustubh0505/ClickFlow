@@ -6,6 +6,7 @@ let currentTask = null;
 let currentView = 'assistant';
 let contextEnabled = true;
 let toastTimer;
+const preferenceStorage = globalThis.ClickFlowStorage || localStorage;
 const extension = globalThis.RelayExtension;
 const providerSettings = RelayProviders.create({ preview: !extension, isBusy: () => Boolean(extension?.busy), onChange: () => renderProviderSettings() });
 let execution = null;
@@ -26,7 +27,7 @@ function renderProviderSettings() {
 try {
   const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
   if (Array.isArray(stored)) savedTasks = stored.filter((task) => task && typeof task.prompt === 'string' && task.prompt.length <= 2000 && typeof task.id === 'string' && typeof task.createdAt === 'number' && typeof task.context === 'boolean').slice(0, 50);
-  const storedPreference = localStorage.getItem('relay-ui-enter-to-send');
+  const storedPreference = preferenceStorage.getItem('relay-ui-enter-to-send');
   if (storedPreference !== null) preferences.enterToSend = storedPreference === 'true';
 } catch { /* The preview remains usable with storage unavailable. */ }
 
@@ -129,11 +130,23 @@ function renderExecution() {
   }
   const detail = element('p', 'plan-description', execution.detail || '');
   detail.setAttribute('role', 'status'); root.append(detail);
+  if (execution.confirmation) {
+    const review = execution.confirmation, card = element('section', 'confirmation-card');
+    card.setAttribute('aria-label', 'Review proposed action');
+    const categories = { send: 'Send a message', delete: 'Delete', publish: 'Publish', purchase: 'Purchase', submit: 'Submit a form', action: 'Proposed action' };
+    card.append(element('h3', '', categories[review.category] || 'Proposed action'), element('p', '', `${review.title} · ${review.origin}`), element('p', '', `Target: ${review.target}`), element('p', '', review.reason), element('p', 'plan-notice', 'Review the details on the website: recipients/content, deletion targets, publishing details or purchase totals. ClickFlow has not verified the complete transaction details.'));
+    const labels = { send: 'Confirm and send', delete: 'Confirm deletion', publish: 'Confirm publishing', purchase: 'Confirm purchase', submit: 'Confirm submission', action: 'Confirm action' };
+    const approve = element('button', 'primary-button', labels[review.category] || 'Confirm action'); approve.type = 'button';
+    approve.addEventListener('click', event => { if (!event.isTrusted) return; approve.disabled = true; extension.confirm(review.id); });
+    const reject = element('button', 'execution-stop', 'Cancel'); reject.type = 'button';
+    reject.addEventListener('click', event => { if (event.isTrusted) extension.reject(review.id); });
+    card.append(approve, reject); root.append(card);
+  }
   if (execution.recoveryReason && execution.recoveryReason !== execution.detail) root.append(element('p', 'plan-notice', `Recovery reason: ${execution.recoveryReason}`));
   if (execution.recoveryAttempts?.length) {
     root.append(element('h3', 'execution-label', 'Recovery attempts'));
     const attempts = element('ol', 'execution-list');
-    for (const attempt of execution.recoveryAttempts) attempts.append(element('li', '', `Attempt ${attempt.attempt}: ${attempt.message}${attempt.action ? ` · Rejected: ${attempt.action}` : ''}`));
+    for (const attempt of execution.recoveryAttempts) attempts.append(element('li', '', `Attempt ${attempt.attempt}${attempt.inputMode ? ` · ${attempt.inputMode === 'dom' ? 'DOM only' : 'DOM + screenshot'}` : ''}: ${attempt.message}${attempt.action ? ` · Rejected: ${attempt.action}` : ''}`));
     root.append(attempts);
   }
   if (execution.script) root.append(element('pre', 'execution-script', execution.script));
@@ -244,12 +257,17 @@ $('#clear-activity').addEventListener('click', () => {
 $('#enter-to-send').checked = preferences.enterToSend;
 $('#enter-to-send').addEventListener('change', (event) => {
   preferences.enterToSend = event.target.checked;
-  try { localStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
+  try { preferenceStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
 });
 $('#model-provider').addEventListener('change', (event) => {
   try { providerSettings.select(event.target.value); } catch (error) { notify(error.message); renderProviderSettings(); }
 });
-$('#settings-open').addEventListener('click', () => { $('#settings-dialog').showModal(); providerSettings.refresh(); });
+$('#settings-open').addEventListener('click', () => {
+  let websites = $('#saved-websites');
+  if (!websites) { websites = document.createElement('section'); websites.id = 'saved-websites'; $('#settings-done').before(websites); }
+  websites.replaceChildren(); globalThis.RelayDestinations?.settings(websites);
+  $('#settings-dialog').showModal(); providerSettings.refresh(); extension?.refreshConfig?.();
+});
 for (const selector of ['#settings-close', '#settings-done']) $(selector).addEventListener('click', () => $('#settings-dialog').close());
 $('#settings-dialog').addEventListener('click', (event) => {
   if (event.target === $('#settings-dialog')) {
@@ -279,6 +297,29 @@ if (extension) {
     } catch (error) { notify(error.message); }
     finally { button.disabled = false; }
   });
+  $('#automatic-access').hidden = false;
+  async function refreshAutomaticAccess() {
+    const enabled = await ClickFlowAutomaticAccess.enabled();
+    $('#enable-automatic-access').textContent = enabled ? 'Disable automatic continuation' : 'Enable automatic continuation';
+    $('#enable-automatic-access').setAttribute('aria-pressed', String(enabled));
+    $('#enable-automatic-access').disabled = Boolean(extension.busy);
+    $('#automatic-access-status').textContent = enabled ? 'Enabled. ClickFlow can continue on new website tabs.' : 'Disabled. New destinations may require a toolbar click.';
+  }
+  $('#enable-automatic-access').addEventListener('click', async () => {
+    if (extension.busy) return;
+    const button = $('#enable-automatic-access');
+    button.disabled = true;
+    try {
+      if (button.getAttribute('aria-pressed') === 'true') await ClickFlowAutomaticAccess.disable();
+      else if (!(await ClickFlowAutomaticAccess.enable())) notify('Website access was denied. Toolbar access is still available.');
+    } catch (error) { notify(error.message); }
+    finally { await refreshAutomaticAccess(); }
+  });
+  chrome.permissions.onRemoved.addListener(refreshAutomaticAccess);
+  chrome.permissions.onAdded?.addListener(refreshAutomaticAccess);
+  $('#settings-open').addEventListener('click', refreshAutomaticAccess);
+  extension.subscribe?.(() => refreshAutomaticAccess());
+  refreshAutomaticAccess();
   chrome.permissions.onRemoved.addListener(refreshTabActions);
   refreshTabActions();
   $('.preview-mode').lastChild.textContent = 'Auto execute';
@@ -317,3 +358,30 @@ if (extension) {
 }
 renderProviderSettings();
 providerSettings.refresh();
+if (extension?.subscribe) {
+  let question = null;
+  extension.subscribe(shared => {
+    if (shared.task && shared.execution) {
+      currentTask = shared.task; execution = shared.execution;
+      renderPlan(); switchView('assistant');
+    }
+    const busy = Boolean(shared.execution?.running);
+    $('#new-task').disabled = busy; $('#enable-tab-actions').disabled = busy;
+    document.querySelectorAll('.starter').forEach(button => { button.disabled = busy; });
+    renderProviderSettings();
+    if (question && question.id !== shared.clarification?.id) { question.controller.abort(); question = null; }
+    if (shared.clarification && !question) {
+      const pending = shared.clarification, controller = new AbortController();
+      question = { id: pending.id, controller };
+      RelayDestinations.prompt(pending.request, pending.choices, controller.signal)
+        .then(url => extension.answerDestination(pending.id, url))
+        .catch(error => { if (!controller.signal.aborted) { extension.stop(); notify(error.message); } });
+    }
+  });
+  ClickFlowStorage.ready.then(() => {
+    preferences.enterToSend = preferenceStorage.getItem('relay-ui-enter-to-send') !== 'false';
+    $('#enter-to-send').checked = preferences.enterToSend;
+    providerSettings.refresh();
+  });
+  ClickFlowStorage.subscribe(keys => { if (!extension.busy && keys.includes('clickflow-provider')) providerSettings.refresh(); });
+}
