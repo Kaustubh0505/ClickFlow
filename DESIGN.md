@@ -1,15 +1,19 @@
-# ClickFlow side panel
+# ClickFlow interface
 
-Purpose: a focused browser automation companion for people who want to delegate browser tasks. The primary action is describing a task and reviewing a proposed plan. This milestone is UI only, with explicitly labeled preview behavior and no connection to browser data or automation services.
+ClickFlow helps people carry out tasks on the current page. Its floating assistant keeps the website visible while the side panel holds settings, command history and consequential-action review.
 
-Direction: a quiet, tool-like light interface with an ink wordmark, soft violet action color, and a custom cursor/relay mark. Considered a dense dark console; chose a light conversational panel for readability in a narrow browser sidebar. No stock imagery or external assets are needed.
+## Floating assistant
 
-Layout: a 420px panel in a neutral preview canvas; full viewport width at small sizes. Header, two view tabs, example-page context, scrollable workspace, fixed-in-panel composer. The workspace contains a welcome state and three practical task starters. Activity starts empty and stores only tasks explicitly saved in the preview.
+The character sits above a 260-pixel white task bar. The violet accent matches the side panel. The robot is the drag handle and panel shortcut. The text field, Run, Stop, expand and hide controls have separate hit areas. At narrow widths the host fits the visible viewport. The browser toolbar restores a dismissed widget.
 
-Tokens: canvas #eeedf2, surface #ffffff, workspace #faf9fc, ink #25242d, muted #72707d, accent #6e56cf, accent-soft #f0ebff, border #eae8ef. System sans typography, 30px welcome heading, 14px body, 12px secondary, 4px spacing scale. Radius: 8px controls, 12px cards, 18px composer, 20px preview shell. Focus: 3px violet outline with 3px offset. All icon controls have accessible names.
+The local Rive state machine reflects the controller’s current step. Thinking accompanies reading and model requests, focused accompanies execution, and waiting accompanies review. Completion briefly changes the expression while the status preserves the model’s wording. A user stop returns the character to neutral. A failed animation leaves a packaged static icon and accessible status text.
 
-Motion: restrained CSS only. User-triggered panels fade/translate 4px over 160ms, buttons respond over 140ms. Reduced motion removes movement and transitions. No autoplay or decorative loops.
+Motion for React supplies drag feedback and interface transitions. The system reduced-motion preference gives a static expression and immediate movement. The character accepts Enter or Space to open the panel and arrow keys to move. Character credit and license are in [the asset attribution](assets/ATTRIBUTION.md).
 
-UI states: prompt entry, context toggle, plan preview, saved task, empty activity, saved activity, settings dialog, task reset, character-limit feedback. No fake execution, backend, extension permissions, account connection, or publication.
+## Side panel
 
-Quality: browser-check desktop, 768px, 390px and 320px layouts; keyboard, settings dismissal, prompt submission, activity persistence, context toggle, long input and reduced motion. No dependencies or build step.
+The panel uses system typography, white surfaces, a soft-violet composer and a three-pixel keyboard focus outline. The extension attaches to one task in the background controller. Both the floating card and panel support confirmation and destination questions. The local panel and [launcher playground](http://127.0.0.1:3000/launcher-preview.html) use simulated state.
+
+The palette uses ink #25242d, accent #6e56cf, light violet #f0ebff and background #faf9fc. Only the launcher bundles React, Motion and Rive. Build it with `npm ci` and `npm run build`.
+
+The floating card is anchored to the robot center. It flips above at the bottom edge and shifts inward along the sides. A local pre-rendered violet-and-white 3D shell surrounds the licensed Rive face. Decision controls use deliberate activation and stay available in the scrollable card.
