@@ -9,8 +9,8 @@
   }
   async function run(task, onProgress, { provider = 'openrouter', tabId, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
     if (busy) throw new Error('A task is already running.');
-    if (!['openrouter', 'gemini', 'groq'].includes(provider)) throw new Error('Unknown model provider.');
-    const providerName = provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'OpenRouter';
+    if (!['openrouter', 'gemini'].includes(provider)) throw new Error('Unknown model provider.');
+    const providerName = provider === 'gemini' ? 'Google Gemini' : 'OpenRouter';
     busy = true;
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext, contextChange, browserTabs, pinnedWindowId, confirmation = null, clearReview = null, reviewSequence = 0, previousObservation = null, lastOutcome = 'none';
@@ -97,8 +97,8 @@
           send('Reading page', 'Preparing the current page.');
           await onTarget(tab, { signal: controller.signal });
           await ensureActive();
-          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dom-extractor.js', 'relay-script.js', 'page-runtime.js'] });
-          if (globalThis.ClickFlowController) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowPageUI?.restoreFocus() });
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['action-visuals.js', 'dom-extractor.js', 'relay-script.js', 'page-runtime.js'] });
+          if (globalThis.ClickFlowController) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowPageUI?.restoreFocus?.() });
           break;
         }
         catch (error) {
@@ -210,7 +210,7 @@
           } finally {
             // Cleanup belongs to the captured document, even when Stop or a tab switch aborted the run.
             await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [documentId] },
-              func: () => globalThis.ClickFlowPageUI?.setHidden(false) }).catch(() => {});
+              func: () => globalThis.ClickFlowPageUI?.setHidden?.(false) }).catch(() => {});
           }
         }
         send(recoveryContext ? 'Replanning' : 'Generating next action', recoveryContext?.message || '');
@@ -387,6 +387,7 @@
       throw new Error('Reached the limit of 13 model calls.');
     } catch (error) { send('Stopped', controller.signal.aborted ? stopReason : error.message); }
     finally {
+      if (tab?.id != null) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowVisuals?.cancel() }).catch(() => {});
       if (clearReview) await clearReview();
       previousObservation = null;
       pendingReview = null; confirmation = null;

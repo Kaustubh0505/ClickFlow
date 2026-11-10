@@ -3,8 +3,8 @@
   'use strict';
   if (globalThis.RelayPage) return;
   let retained = null;
-  const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns(node));
-  const pageFocus = () => globalThis.ClickFlowPageUI?.activeElement() || document.activeElement;
+  const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns?.(node));
+  const pageFocus = () => globalThis.ClickFlowPageUI?.activeElement?.() || document.activeElement;
   const controlLine = (text, id) => text.split('\n').find((line) => line.startsWith(`[${id}] `));
   // Typing is expected to change empty/filled; other role/name/state changes invalidate a target.
   const identity = (line) => line?.replace(/^\[e\d+\] /, '').replace(/\s(?:empty|filled)(?=\s|$)/g, '');
@@ -177,6 +177,32 @@
     return { valid: true };
   }
   function execute(snapshotId, index, approvalToken) {
+    if (globalThis.ClickFlowVisuals) return executeAnimated(snapshotId, index, approvalToken);
+    return executePlain(snapshotId, index, approvalToken);
+  }
+  let animating = false;
+  async function executeAnimated(snapshotId, index, approvalToken) {
+    if (animating) throw Object.assign(new Error('An action is already being prepared.'), { dispatched:false });
+    animating = true;
+    const visuals = globalThis.ClickFlowVisuals;
+    try {
+      const run = session(snapshotId);
+      if (!run.commands || index !== run.next) throw new Error('Invalid or repeated command sequence.');
+      const command = run.commands[index], node = commandNode(run, command);
+      if (actionRisk(run, command, node) || approvalToken) confirmationStatus(snapshotId, approvalToken);
+      await visuals.before(node, command);
+      session(snapshotId);
+      if (node && commandNode(run, command) !== node) throw failure('TARGET_CHANGED', 'The action target changed during animation.');
+      const result = await executePlain(snapshotId, index, approvalToken);
+      visuals.dispatched(node, command);
+      return result;
+    } catch (error) {
+      visuals.hide();
+      if (error.dispatched === undefined) error.dispatched = retained?.next > index;
+      throw error;
+    } finally { animating = false; }
+  }
+  function executePlain(snapshotId, index, approvalToken) {
     const before = retained?.next;
     try { return executeCommand(snapshotId, index, approvalToken); }
     catch (error) {
@@ -192,7 +218,7 @@
     return probe.value;
   }
   let cancelPendingWait = null;
-  function cancelWait() { cancelPendingWait?.(); }
+  function cancelWait() { globalThis.ClickFlowVisuals?.cancel(); cancelPendingWait?.(); }
   function waitForState(run, command) {
     return new Promise((resolve, reject) => {
       const started = Date.now(); let timer;
@@ -335,10 +361,12 @@
     if (edit.editor === 'radio') return { verified: !capabilities.disabled && !capabilities.readonly && edit.node.checked === true };
     if (!capabilities.canEdit || capabilities.editor !== edit.editor) return { verified: false };
     const actual = edit.editor === 'contenteditable' ? plainText(edit.node) : edit.node.value;
-    return { verified: normalize(actual) === edit.expected };
+    const verified = normalize(actual) === edit.expected;
+    if (verified) globalThis.ClickFlowVisuals?.verified(edit.node);
+    return { verified };
   }
   function press(run, key, approvedGuard = () => {}) {
-    globalThis.ClickFlowPageUI?.restoreFocus();
+    globalThis.ClickFlowPageUI?.restoreFocus?.();
     let node = pageFocus();
     while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
     const id = Array.from({ length: run.snapshot.stats.includedControls }, (_, index) => `e${index + 1}`).find((ref) => run.snapshot.getElement(ref) === node);
@@ -412,7 +440,7 @@
   }
   addEventListener('pagehide', () => clearConfirmation());
   async function setUIHidden(hidden) {
-    globalThis.ClickFlowPageUI?.setHidden(hidden);
+    globalThis.ClickFlowPageUI?.setHidden?.(hidden);
     if (hidden && globalThis.ClickFlowPageUI) await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('The visible page did not repaint for screenshot capture.')), 1500);
       requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timeout); resolve(); }));

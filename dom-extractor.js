@@ -17,7 +17,7 @@
   const CONTEXT_ROLES = new Set(['heading', 'alert', 'status', 'dialog', 'alertdialog']);
   const KNOWN_ROLES = new Set([...CONTROL_ROLES, ...CONTEXT_ROLES]);
   const clean = (value) => String(value ?? '').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/gu, ' ').trim();
-  const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns(node));
+  const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns?.(node));
 
   function composedParent(node) {
     return node.assignedSlot || node.parentElement || node.getRootNode()?.host || null;
@@ -377,7 +377,7 @@
     });
     const ariaModals = nodes.filter((node) => ['dialog', 'alertdialog'].includes(explicitRole(node)) && node.getAttribute('aria-modal') === 'true' && visible(node, false));
     // Focus identifies the active top-layer modal even when dialogs opened out of DOM order.
-    let focus = globalThis.ClickFlowPageUI?.activeElement() || doc.activeElement;
+    let focus = globalThis.ClickFlowPageUI?.activeElement?.() || doc.activeElement;
     while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
     let focusedModal = null;
     for (let current = focus; current; current = composedParent(current)) {
@@ -688,6 +688,17 @@
       getElement(id) {
         const node = registry.get(id);
         return node?.isConnected && node.ownerDocument === doc ? node : null;
+      },
+      getVisibleRect(node) {
+        if (!refs.has(node) || !node.isConnected) return null;
+        for (const box of geometryOf(node).boxes) {
+          const exposed = exposure(box, node);
+          const dx = Math.min(1, (box.right-box.left)/4), dy = Math.min(1, (box.bottom-box.top)/4);
+          const points = [[(box.left+box.right)/2,(box.top+box.bottom)/2],[box.left+dx,box.top+dy],[box.right-dx,box.top+dy],[box.left+dx,box.bottom-dy],[box.right-dx,box.bottom-dy]];
+          const point = points[exposed.indexOf(true)];
+          if (point) return { left:box.left, top:box.top, width:box.right-box.left, height:box.bottom-box.top, x:point[0], y:point[1] };
+        }
+        return null;
       },
       getWaitIdentity(id) {
         return waitIdentities.get(registry.get(id)) || null;
