@@ -2,15 +2,17 @@
 
 ClickFlow includes a Manifest V3 Chrome extension and a local Node server. It captures the active page's filtered DOM, asks the selected provider for one action, validates and dispatches it, then captures fresh context before the next request. The local preview still shows the earlier UI demonstration.
 
-## 1. Load the extension
+## 1. Build and load the extension
+
+In the project folder, run `npm ci` followed by `npm run build`. The build packages the side panel and its execution runtime. For an existing installation loaded from this project folder, rebuild and click **Reload** on its extension card to preserve its ID. For a new installation, load the packaged folder below.
 
 1. Open **Google Chrome** and enter `chrome://extensions` in its address bar.
 2. Turn on **Developer mode** at the top right.
 3. Click **Load unpacked**.
-4. Select this folder (the one containing `manifest.json`):
+4. Select the packaged extension folder.
 
    ```text
-   /Users/kaustubhhiwanj/Documents/Codex/2026-10-29/i-x20/outputs/browser-sidepanel
+   /Users/kaustubhhiwanj/Documents/Codex/2026-10-29/i-x20/outputs/ClickFlow/dist/clickflow
    ```
 
 5. Copy the **ID** displayed on the ClickFlow extension card. It is 32 lowercase letters.
@@ -37,13 +39,13 @@ The backend uses Google's `generateContent` REST API with header-only credential
 
 `GET /api/llm/config` returns `{providers:[{id,name,model,configured},...]}` only to the configured extension origin. Chrome may omit Origin on extension GET requests, so the panel uses a read-only POST alias with the same strict origin restriction. Neither API keys nor raw environment data are returned. `POST /api/llm/script` accepts optional provider (`openrouter`, `gemini` or `groq`), defaulting to OpenRouter for older clients. No browser host permissions or runtime dependencies are added.
 
-Use Node.js 22.9 or newer. No dependency installation is needed.
+Use Node.js 22.9 or newer. For a first-time setup, create the environment file only if it does not already exist.
 
 Open Terminal and run:
 
 ```sh
-cd /Users/kaustubhhiwanj/Documents/Codex/2026-10-29/i-x20/outputs/browser-sidepanel
-cp .env.example .env
+cd /Users/kaustubhhiwanj/Documents/Codex/2026-10-29/i-x20/outputs/ClickFlow
+test -f .env || cp .env.example .env
 ```
 
 Create an API key in [OpenRouter](https://openrouter.ai/settings/keys). Open `.env` in your editor and fill in:
@@ -67,7 +69,7 @@ Keep this Terminal running. The extension connects specifically to `http://127.0
 ## 3. Try a search
 
 1. In **Google Chrome**, open `http://127.0.0.1:3000/demo.html`.
-2. Click the **ClickFlow toolbar icon** while this tab is active. Its side panel opens.
+2. Click the **ClickFlow toolbar icon** while this tab is active. The side panel opens. Enter your task there.
 3. In ClickFlow's composer, enter **Search for wireless headphones.**
 4. Send the task. Each step shows **Reading page → Generating next action → Running**. Use **Stop task** to cancel.
 5. The demo should show **Searched for: wireless headphones** after the search field is filled and the Search button is clicked.
@@ -127,7 +129,7 @@ For a local check, open `/tests/tabs-start.html` and `/tests/tabs-destination.ht
 
 The strict commands are `relay.switchTab("t2");` and `relay.openTab("https://example.com/");`. Tab references are fresh and local to the current inventory, which includes up to fifty eligible HTTP(S) tabs in the pinned window. Each descriptor is `{ref,title,origin,active}`; Chrome IDs and full tab URLs remain local to the inventory. Titles are capped at 160 characters. `navigationTargets` contains up to fifty canonical URLs (2,048 characters each) derived from explicit original-task URLs and captured links, whose provenance is rechecked before opening. `contextChange` is `switchTab` or `openTab`, requires matching preceding dispatched history and a fresh image, and does not reset history or budgets.
 
-Unknown references (`UNKNOWN_TAB`) and closed/moved/navigated destinations (`TAB_UNAVAILABLE`) share the two pre-dispatch recovery attempts. Creation uses an inactive tab followed by activation of its exact ID. Partial creation/activation is unconfirmed and never replayed. Each transition consumes one of ten commands; there are at most thirteen model calls and thirteen screenshots including initial, transition and recovery images. No incognito, restricted schemes, credential-bearing URLs, guessed destinations, cross-window control, closing tabs or existing-tab navigation. Same-tab follow-ups stay text-only. Closing the panel stops the run.
+Unknown references (`UNKNOWN_TAB`) and closed/moved/navigated destinations (`TAB_UNAVAILABLE`) share the two pre-dispatch recovery attempts. Creation uses an inactive tab followed by activation of its exact ID. Partial creation/activation is unconfirmed and never replayed. Each transition consumes one of ten commands; there are at most thirteen model calls and thirteen screenshots including initial, transition and recovery images. No incognito, restricted schemes, credential-bearing URLs, guessed destinations, cross-window control, closing tabs or existing-tab navigation. Same-tab follow-ups stay text-only. An ordinary task continues when the panel closes. Closing the panel during a pending approval stops the run.
 
 ```sh
 npm run check
@@ -187,3 +189,19 @@ Captured screenshots are neither persisted nor console-logged, added to history,
 Reload the extension, restart the backend, and refresh the target page after upgrading. Tab mode requests optional tabs permission from the panel control; single-tab mode needs no additional permission. The selected provider's server-side key is used. Open `/tests/screenshot.html` for real-browser JPEG preparation checks. Provider availability depends on your OpenRouter account and model routing; HTTP 404 prevents execution and should be checked against account access/model availability.
 
 Restart the local server, reload the extension and refresh the target page after this change. Legacy action-only model responses are no longer accepted by the backend or orchestration loop; the low-level batch parser remains available for standalone runtime checks.
+
+## Side panel and task lifetime
+
+Click the toolbar icon to open ClickFlow and authorize the active page. The side panel contains the composer, progress, history, Stop, confirmation cards, destination questions and Settings. No floating interface is injected into websites.
+
+The background controller owns one task. Opening the panel restores its current progress. Earlier results survive a worker interruption, and uncertain commands are never replayed. Closing the panel during a pending approval stops the run; reopen it to inspect the partial results. Use Alt+Shift+X to stop when the panel is closed.
+
+Provider keys remain in the backend. Screenshots and private approval data stay outside session checkpoints. Preferences and saved destinations use local extension storage.
+
+## Automatic continuation on destination tabs
+
+Open Settings and select **Enable automatic continuation**, then accept Chrome’s all-websites permission prompt. This optional setting starts disabled. Tab discovery remains a separate permission and setting. When enabled, a destination opened by ClickFlow loads and continues in the same side panel with fresh DOM and screenshot context. ClickFlow attaches only to activated pages and task destinations.
+
+Disable automatic continuation in Settings to remove that optional access. Without it, a new destination can pause at **Awaiting page access**. Click ClickFlow’s toolbar icon on that exact tab to grant access and resume. Stop and Alt+Shift+X remain available while waiting.
+
+The controller waits for the page to load and checks DOM access before continuing. Loading and connection failures preserve partial history and never reopen the destination. To check across origins locally, start on http://127.0.0.1:3000/tests/tabs-start.html and ask “Open http://localhost:3000/tests/tabs-destination.html in a new tab and click Finish demo.” The hostnames represent separate origins.
