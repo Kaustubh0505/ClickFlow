@@ -102,7 +102,7 @@ The page should show **Searched for: wireless headphones** and **Hello from Clic
 ## Using ClickFlow
 
 - **Stop:** Use the side panel’s Stop control or `Alt+Shift+X`. Check Chrome’s extension shortcuts if that shortcut is unavailable.
-- **Action animations:** Settings lets you disable the glowing cursor and highlights. Reduced-motion preferences use static feedback. The assistant cursor does not move your real mouse.
+- **Action animations:** Settings lets you disable the glowing cursor. Reduced-motion preferences use static feedback. The assistant cursor does not move your real mouse.
 - **Approvals:** Review the actual website details before confirming a consequential action. Approval applies to one specific action and expires after five minutes. Changes to relevant page details invalidate it.
 - **Tab actions:** Enable this separately to allow discovery and switching of tabs in the current window. Tab titles and origins are sent to the selected provider during a task.
 - **Automatic continuation:** This optional setting requests all-websites access so tasks can continue on new destination tabs. Without it, ClickFlow may pause and ask you to click its toolbar icon on the destination.

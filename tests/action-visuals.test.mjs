@@ -19,9 +19,9 @@ function setup({reduced=false,disabled=false,fail=false}={}) {
 test('Cursor uses the exposed target geometry, animates transforms, and never takes pointer input',async()=>{
  const h=setup(); const pending=h.api.before({}, {action:'click'});h.finish();await pending;
  assert.equal(h.animations[0].options.duration,280);assert.match(h.animations[0].frames[1].transform,/40px,35px/);
- assert.equal(h.parts['.outline'].style.display,'none');
+ assert.equal(h.parts['.outline'],undefined);
  assert.match(h.host.style.cssText,/pointer-events:none!important/);assert.equal(h.ui.owns(h.host),true);
- h.api.dispatched({}, {action:'click'});assert.equal(h.parts['.outline'].style.display,'none');assert.equal(h.parts['.mark'].textContent,'');h.api.cancel();
+ h.api.dispatched({}, {action:'click'});assert.equal(h.parts['.outline'],undefined);assert.equal(h.parts['.mark'],undefined);h.api.cancel();
 });
 test('Cancellation during travel prevents dispatch preparation from completing',async()=>{
  const h=setup();const pending=h.api.before({}, {action:'fill'});h.api.cancel();h.finish();
@@ -29,8 +29,8 @@ test('Cancellation during travel prevents dispatch preparation from completing',
 });
 test('Reduced motion is immediate; screenshot hiding and capture exclusion keep visuals concealed',async()=>{
  const h=setup({reduced:true});await h.api.before({}, {action:'waitFor'});assert.equal(h.animations.length,0);
- assert.equal(h.parts['.mark'].textContent,'…');h.ui.setHidden(true);h.api.verified({});assert.equal(h.host.style.visibility,'hidden');
- h.ui.setHidden(false);h.api.verified({});assert.equal(h.parts['.mark'].textContent,'✓');
+ assert.equal(h.parts['.mark'],undefined);h.ui.setHidden(true);h.api.verified({});assert.equal(h.host.style.visibility,'hidden');
+ h.ui.setHidden(false);h.api.verified({});assert.equal(h.parts['.mark'],undefined);
  h.ui.captureWithoutUI(()=>assert.equal(h.host.style.visibility,'hidden'));h.api.cancel();
 });
 test('Disabled preferences and visual initialization failures allow actions to proceed',async()=>{
@@ -65,4 +65,19 @@ test('Animated dispatch consumes the command once and rejects duplicate preparat
 test('Enter works with the cursor UI helper when the optional restoreFocus hook is absent',async()=>{
  const h=runtimeHarness('press');const pending=h.api.execute('snapshot',0);h.release();await pending;
  assert.equal(h.clicks,1);
+});
+
+test('All action types render only a cursor without outlines or result symbols',async()=>{
+ for(const action of ['click','fill','scroll','scrollIn','waitFor','press']) {
+  const h=setup({reduced:true});await h.api.before({}, {action,direction:'right'});h.api.dispatched({}, {action,direction:'right'});h.api.verified({});
+  assert.doesNotMatch(h.host.attachShadow().innerHTML,/class="(?:outline|mark)"|✓|→|…/);
+  assert.deepEqual(Object.keys(h.parts),['.pointer']);h.api.cancel();
+ }
+});
+
+test('Closing the panel hides active feedback and prevents subsequent actions from showing it',async()=>{
+ const h=setup({reduced:true});await h.api.before({}, {action:'click'});assert.equal(h.host.style.visibility,'visible');
+ h.api.setActive(false);assert.equal(h.host.style.visibility,'hidden');
+ await h.api.before({}, {action:'fill'});h.api.dispatched({}, {action:'scroll',direction:'right'});assert.equal(h.host.style.visibility,'hidden');
+ h.api.setActive(true);await h.api.before({}, {action:'click'});assert.equal(h.host.style.visibility,'visible');h.api.cancel();
 });

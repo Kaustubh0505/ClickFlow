@@ -1,6 +1,6 @@
 importScripts('shared-storage.js', 'automatic-access.js', 'relay-script.js', 'recovery-context.js', 'screenshot.js', 'provider-settings.js', 'destinations.js', 'tabs-controller.js', 'extension-client.js', 'task-controller.js');
 
-const ports = new Map(), accessListeners = new Set();
+const ports = new Map(), accessListeners = new Set(), visualTabs = new Map();
 globalThis.ClickFlowAccess = { addListener: fn => accessListeners.add(fn), removeListener: fn => accessListeners.delete(fn) };
 const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
 const providers = RelayProviders.create();
@@ -29,7 +29,24 @@ function publish(view) {
   chrome.action.setBadgeText({ text: waiting ? '!' : view.execution?.running ? '•' : '' }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ color: '#6e56cf' }).catch(() => {});
 }
+async function setVisualSurface(tabId, active) {
+  await chrome.scripting.executeScript({ target: { tabId }, func: value => {
+    globalThis.ClickFlowVisualsActive = value;
+    globalThis.ClickFlowVisuals?.setActive(value);
+  }, args: [active] }).catch(() => {});
+}
+function updateVisualSurfaces(windowId) {
+  const active = [...ports.values()].some(info => info.windowId === windowId);
+  const tabs = new Set([...visualTabs].filter(([, id]) => id === windowId).map(([id]) => id));
+  const task = controller.state().task;
+  if (task?.windowId === windowId) tabs.add(task.tabId);
+  for (const id of tabs) setVisualSurface(id, active);
+}
 const controller = ClickFlowController.create({ engine: RelayExtension, storage: chrome.storage.session, configuration, publish,
+  onTarget: async tab => {
+    visualTabs.set(tab.id, tab.windowId);
+    await setVisualSurface(tab.id, [...ports.values()].some(info => info.windowId === tab.windowId));
+  },
   reviewAvailable: (windowId, context) => reviewAvailable(windowId, context),
   log: record => { for (const [port, info] of ports) if (info.kind === 'panel' && info.windowId === controller.state().task?.windowId) post(port, { type: 'log', record }); },
 });
@@ -44,6 +61,7 @@ async function authorizeReview(info) {
 
 function panelSender(sender) { return sender?.id === chrome.runtime.id && sender.url?.split(/[?#]/)[0] === `${extensionOrigin}/index.html` && !sender.tab; }
 chrome.runtime.onConnect.addListener(port => {
+  if (port.name === 'clickflow:visual-lifetime') return;
   if (port.name !== 'clickflow:ui') return;
   let authenticated = false;
   port.onMessage.addListener(async message => {
@@ -55,6 +73,7 @@ chrome.runtime.onConnect.addListener(port => {
         if (!panelSender(port.sender) || !Number.isInteger(message.windowId)) throw new Error('This ClickFlow surface is not authorized.');
         ports.set(port, { kind: 'panel', windowId: message.windowId });
         authenticated = true;
+        updateVisualSurfaces(message.windowId);
         controller.reviewConnected();
         // Display the shared task immediately, independently of provider metadata.
         publish(controller.state());
@@ -95,6 +114,7 @@ chrome.runtime.onConnect.addListener(port => {
   });
   port.onDisconnect.addListener(() => {
     const info = ports.get(port); ports.delete(port);
+    if (info) updateVisualSurfaces(info.windowId);
     const view = controller.state();
     if (info && view.execution?.confirmation
         && !reviewAvailable(view.task.windowId, view.reviewContext)) controller.stop();
