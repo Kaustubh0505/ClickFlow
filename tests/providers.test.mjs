@@ -188,3 +188,11 @@ test('A panel opened during execution loads provider metadata while keeping prov
   assert.equal(manager.state().loading, false);
   assert.throws(() => manager.select('openrouter'), /locked/);
 });
+
+ test('Removed providers are rejected before any provider request', async () => {
+   let calls = 0;
+   await assert.rejects(generateScript({ provider: 'groq', task: 'Click', snapshotId: 'removed', snapshotText: '[e1] button "Go"' }, {
+     apiKey: 'fixture', fetchImpl: async () => { calls++; throw Error('Must not call'); },
+   }), /Unknown provider/);
+   assert.equal(calls, 0);
+ });
