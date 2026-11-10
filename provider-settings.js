@@ -1,15 +1,14 @@
 /* Provider preferences and non-secret server metadata. No API keys enter the panel. */
 (() => {
   'use strict';
-  const names = { openrouter: 'OpenRouter', gemini: 'Google Gemini (direct)', groq: 'Groq (direct)' };
+  const names = { openrouter: 'OpenRouter', gemini: 'Google Gemini (direct)' };
   const defaults = [
     { id: 'openrouter', name: names.openrouter, model: 'nvidia/nemotron-3.5-super-vl:free', configured: false },
     { id: 'gemini', name: names.gemini, model: 'gemini-3.8-flash', configured: false },
-    { id: 'groq', name: names.groq, model: 'qwen/qwen3.8-27b', configured: false },
   ];
   function create({ storage = globalThis.ClickFlowStorage || localStorage, fetchImpl = fetch, preview = false, isBusy = () => false, onChange = () => {} } = {}) {
     let selected = 'openrouter', providers = defaults.map(item => ({ ...item })), error = '', loading = !preview, refreshId = 0;
-    try { const saved = storage.getItem('clickflow-provider'); if (Object.hasOwn(names, saved)) selected = saved; } catch {}
+    try { const saved = storage.getItem('clickflow-provider'); if (Object.hasOwn(names, saved)) selected = saved; else if (saved) storage.setItem('clickflow-provider', 'openrouter'); } catch {}
     const state = () => ({ selected, providers: providers.map(item => ({ ...item })), loading, error, preview });
     const selection = () => ({ ...providers.find(item => item.id === selected) });
     function select(id) {
@@ -23,7 +22,10 @@
       if (storage.ready) {
         await storage.ready;
         const saved = storage.getItem('clickflow-provider');
-        if ((!isBusy() || loading) && Object.hasOwn(names, saved)) selected = saved;
+        if (!isBusy() || loading) {
+          selected = Object.hasOwn(names, saved) ? saved : 'openrouter';
+          if (saved && !Object.hasOwn(names, saved)) storage.setItem('clickflow-provider', 'openrouter');
+        }
       }
       if (preview || (isBusy() && !loading)) return state();
       const requestId = ++refreshId, controller = new AbortController();
