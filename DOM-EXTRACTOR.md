@@ -19,19 +19,28 @@ Output example:
 ```text
 page "Example shop"
 heading "Find a product"
-[e1] searchbox "Search products" empty id="product-search"
-[e2] button "Search" id="search-button"
+[e1] searchbox "Search products" empty editor=native actions=type,fill,clear,selectText,focus
+[e2] button "Search"
 [e3] checkbox "In stock only" checked
 [e4] button "Add to cart" disabled
 ```
 
-Controls with an HTML `id` include it as `id="actual-id"`. This is the attribute value with JSON escaping, capped at 80 characters; shortened IDs end with an ellipsis. Controls without IDs omit that field. Duplicate HTML IDs remain distinct through their bracketed ClickFlow references, including across open shadow roots. The LLM uses the actual ID as context and still returns commands using the bracketed ClickFlow reference, which resolves the retained element directly. The local registry retains the actual element even when its displayed ID is shortened.
+HTML IDs are omitted from model-facing text. Attributes remain untouched and full IDs remain in the local identity used for validation and accessible-name/relationship resolution. Duplicate HTML IDs remain distinct through their bracketed ClickFlow references, including across open shadow roots. Actions use those references exclusively; capability profile names are not element references.
 
 Only `snapshot.text` needs to go to the LLM. DOM references remain in the returned snapshot's private in-memory registry. No element IDs or other attributes are added to the page. Separate snapshots may reuse IDs such as `e1`; always resolve against the exact snapshot given to the LLM. Capture again after navigation, scrolling, or UI changes. `getElement()` returns `null` for unknown IDs, detached nodes, or nodes moved to another document; it does not guarantee that a still-connected element remains visible or unchanged.
 
 `stats.rejections` counts control exclusions by `outsideModal`, `hidden` (suppressed or invisible), `offscreen` (including absent/zero-area rectangles), `ancestorClipped`, `occluded` (no exposed hit-test samples), and `budget`. Counts follow the filtering pipeline and do not count optional context. Root overflow is evaluated at viewport bounds; when HTML body overflow is propagated from a visible-overflow document root, the body's own content box is not used to clip descendants. Ordinary containers still apply ancestor clipping. `/tests/root-overflow.html` reproduces a visible application beneath a zero-height body.
 
-Editable rows now include `editor=native|contenteditable|unsupported` and an `actions=` editing-action list. Native editable comboboxes include empty/filled state without their entered values. `RelayDOM.getCapabilities(element)` exposes the shared, read-only classifier used by the extractor and executor: `{editor, canEdit, disabled, readonly, actions}` (`editor=none` for unrelated controls). Role alone never makes an element editable. Supported fields advertise `type,fill,clear,selectText,focus`; disabled and readonly fields omit editing actions.
+Editable rows advertise `editor=native|contenteditable|unsupported` and an `actions=` list inline or through a shared profile. Profiles are used only when their definitions plus all references are strictly smaller than inline capabilities:
+
+```text
+capability p1 editor=native actions=type,fill,clear,selectText,focus
+[e1] textbox "Name" empty profile=p1
+description e1,e2 "Use synthetic information."
+[e2] textbox "Email" empty profile=p1
+```
+
+Definitions appear after the page line. Profile names are deterministic by first emitted occurrence and local to one snapshot. Each profile groups the exact editor/action set, keeping readonly, disabled and unsupported capabilities distinct. Unused definitions are omitted. Shared descriptions are exact matches and used only when shorter; errors remain field-specific. Definitions/shared short descriptions are mandatory metadata included in the total output budget, separate from optional context limits. Native editable comboboxes retain empty/filled state without their values. `RelayDOM.getCapabilities(element)` remains the shared read-only classifier: `{editor, canEdit, disabled, readonly, actions}` (`editor=none` for unrelated controls). Role alone never makes an element editable. Supported fields advertise `type,fill,clear,selectText,focus`; disabled and readonly fields omit editing actions.
 
 Standard contenteditable hosts support plain-text replacement. Inline editable descendants are not separate targets; protected `contenteditable=false` regions or embedded interactive descendants make the host unsupported for replacement. Input/textarea and contenteditable text is still omitted from the filtered output. These are DOM-based capabilities, not guarantees that a framework's internal editor state or trusted-event requirements can be controlled.
 
@@ -40,14 +49,14 @@ Standard contenteditable hosts support plain-text replacement. Inline editable d
 ```js
 const snapshot = RelayDOM.capture({
   maxElements: 80,
-  maxChars: 6000,
+  maxChars: 9000,
 });
 ```
 
 - `maxElements`: positive safe integer; maximum included controls. Default 80.
-- `maxChars`: safe integer of at least 128; maximum entire output length, including the page line and truncation notice. Default 6,000. Custom budget overrides remain supported; the backend still accepts up to 12,000 characters for older clients.
-- Names are capped at 100 characters; descriptions, selection summaries and alert/status text at 60; DOM IDs at 80. Optional context has an independent cap of eight lines / 600 characters, including separators.
-- Controls receive the budget first; optional context uses remaining space. Final lines retain composed document order. Duplicate context is removed; distinct controls with identical names retain separate IDs.
+- `maxChars`: safe integer of at least 128; maximum entire output length, including definitions, metadata, page line and truncation notice. Default 9,000. Custom overrides remain supported; the backend still accepts up to 12,000 characters for older clients.
+- Names are capped at 100 characters; short descriptions, selection summaries and alert/status text at 60. Associated visible form instructions/errors can use 160 characters. Optional context has an independent cap of twenty lines / 2,500 characters, including separators.
+- The active modal, otherwise the focused control's nearest dialog/form, receives priority for controls and context. Unused context allowance returns to controls. Final controls/context retain document order, with mandatory capability definitions first. Exact redundant descriptions/context are removed; distinct controls with identical names retain separate references. Optional section/region groups remain for focus, independent instructions/errors/relationships or repeated names. Forms, dialogs and fieldsets retain their grouping.
 - Truncation produces `[truncated: output limits reached]`. Names/descriptions shortened individually end in `…`.
 - Counts use JavaScript string length (UTF-16 code units). They are character budgets, not model-specific token counts. Quotes, line breaks, and separator characters in page text cannot create additional structural lines. Page content remains untrusted data when supplied to an LLM.
 
@@ -57,7 +66,7 @@ Native inputs, search fields, textareas, selects, buttons, links, details summar
 
 States include disabled (including disabled fieldsets), required, readonly, checked/mixed, selected, expanded/collapsed, and pressed where applicable. Collapsed selects include their displayed selected label. Listboxes include up to three geometrically visible selected labels and a selectedCount summary for multiple or undisplayed selections; full option lists are not serialized. Entered text/password/file values and editable contents are never emitted as field values; fields report empty or filled. Page titles and concise associated labels are identification metadata; visible descriptions and alerts are retained as context, so the output is not a general-purpose sensitive-data scrubber.
 
-Nearby headings, legends, alerts/status, dialogs and short control descriptions provide context. Scripts, styles, templates, comments, decorative markup, generic wrappers, large article text, and unused attributes are not serialized.
+Nearby headings, legends, alerts/status, dialogs and short descriptions provide context. Standalone status messages matching exactly Ready, Idle or Standing by are suppressed ignoring case/whitespace. Alerts, loading/results, longer messages and explicitly associated statuses are retained. Scripts, styles, templates, comments, decorative markup, generic wrappers, large article text and unused attributes are not serialized.
 
 ## Visibility and boundaries
 
@@ -78,7 +87,9 @@ Text-node Range rectangles and recursive subdivision restrict text to exposed vi
 - `candidateControls`: recognized controls before visibility/modal/budget filtering.
 - `includedControls`: emitted controls with resolvable IDs.
 - `omittedCandidates`: recognized controls excluded for any reason.
-- `includedContext`: emitted optional context lines, excluding the page line (at most eight and 600 characters).
+- `includedContext`: emitted optional context lines, excluding the page line and mandatory control metadata (at most twenty and 2,500 characters).
+- `candidateContext`, `omittedContext`, `workingArea`: eligible optional context, omissions and active form/dialog metadata. Intentional group/dedup reductions are excluded from budget omissions.
+- `compaction`: counts for removed transmitted HTML IDs, suppressed statuses, omitted redundant groups/context, shared capability profiles and descriptions. `encodingCharactersSaved` compares selected controls' inline capability/description encoding with their compact encoding; it excludes ID/status/group removal and is not a token estimate.
 - `omittedByBudget`: otherwise eligible controls/context omitted by size or count limits.
 - `clippedFields`: shortened text fields (the page title may be shortened again to fit escaped output).
 - `uninspectedFrames`: viewport-visible frame boundaries, even if their lines did not fit the output budget.
