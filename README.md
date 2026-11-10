@@ -2,7 +2,7 @@
 
 Previously named Relay. Existing `relay.*` commands, `RelayDOM`/`RelayPage`/other runtime globals, `RELAY_EXTENSION_ID`, local preferences and script filenames remain compatible. Historical QA evidence retains the name shown when it was recorded.
 
-ClickFlow includes a Chrome side panel and a local model proxy supporting OpenRouter, direct Google Gemini and direct Groq.
+ClickFlow includes a Chrome side panel and a local model proxy supporting OpenRouter, direct Google Gemini.
 
 Run `npm ci` and `npm run dev` from this folder. The build packages the extension in `dist/clickflow`. Open the localhost panel for a UI preview.
 
@@ -12,14 +12,7 @@ Click the ClickFlow toolbar icon on a regular webpage to open the side panel and
 
 ## Choose a provider
 
-Groq is also available in Settings → Model provider → **Groq (direct)**. Add the following to the backend `.env`, restart the server, and reload the extension:
 
-```dotenv
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=qwen/qwen3.8-27b
-```
-
-Create a key in the [Groq console](https://console.groq.com/keys). The default is a preview vision model supporting both DOM text and screenshot input; availability and quotas depend on your Groq account. Override GROQ_MODEL with a compatible text/image model if needed. Groq calls go directly from the backend to Groq's chat-completions endpoint; its key never enters the panel. Requests accept `provider: "groq"`, use the same strict action/reference validation, retain screenshot policy and run limits, and never fall back to another provider. Missing credentials block Run and show setup instructions. See [Groq verification](qa/GROQ-PROVIDER-REVIEW.md).
 
 Open Settings → Model provider in the installed extension. OpenRouter remains the initial default; Google Gemini (direct) uses Google's API without OpenRouter. Your choice is remembered and locked for the entire running task, including recovery and tab transitions. The panel displays the selected provider/model and names the data recipient in its screenshot and tab disclosures. Missing credentials or a backend connection error block starting tasks until resolved.
 
@@ -34,7 +27,7 @@ GEMINI_MODEL=gemini-3.8-flash
 
 Only the selected provider's key is required. Existing keys and RELAY_EXTENSION_ID remain unchanged. Get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), restart the local server, then reopen Settings to refresh availability. “Ready” indicates that credentials are configured, not that remote quota or connectivity has been verified. Gemini has separate quotas and account/model availability; direct access is not unlimited or guaranteed free. A failed request never triggers provider fallback or automatic retry.
 
-All providers receive the same task, current DOM, allowed references, history and applicable screenshots, and all use the same strict command and safety checks. `POST /api/llm/script` accepts optional `provider: "openrouter" | "gemini" | "groq"`; omission preserves OpenRouter. `GET /api/llm/config` exposes only provider names, configured model IDs and credential-availability booleans to the configured extension origin. A read-only POST alias is used by the panel because Chrome can omit Origin on extension GET requests; requests without the exact configured origin remain rejected. No additional Chrome permissions are needed. See [provider verification](qa/GEMINI-PROVIDER-REVIEW.md).
+All providers receive the same task, current DOM, allowed references, history and applicable screenshots, and all use the same strict command and safety checks. `POST /api/llm/script` accepts optional `provider: "openrouter" | "gemini"`; omission preserves OpenRouter. `GET /api/llm/config` exposes only provider names, configured model IDs and credential-availability booleans to the configured extension origin. A read-only POST alias is used by the panel because Chrome can omit Origin on extension GET requests; requests without the exact configured origin remain rejected. No additional Chrome permissions are needed. See [provider verification](qa/GEMINI-PROVIDER-REVIEW.md).
 
 The extension captures the active page, sends the latest filtered snapshot, original task and execution history to the selected provider, then validates and dispatches exactly one supported ClickFlow command. It repeats with fresh context until the model reports done or blocked, an error occurs, the user stops, or ten commands have run. The panel retains command history; both consoles show each DOM snapshot and raw model response. The page remains the source of truth for whether the task succeeded.
 
@@ -136,3 +129,5 @@ const element = snapshot.getElement('e1');
 ## Automatic continuation
 
 After reloading ClickFlow, open Settings and select **Enable automatic continuation** to request optional all-websites access. Chrome’s approval is required. With this enabled, new task destinations continue in the same side panel after loading with fresh DOM and screenshot context. Optional tab discovery remains separate. Without automatic access, click the toolbar icon on a destination when ClickFlow pauses for page access. Disabling the setting removes its optional grant.
+
+Action animations show a violet assistant cursor, click feedback and target highlights. Disable them in Settings. Reduced motion uses static feedback. These visuals do not move your mouse or indicate overall task success, and are excluded from page snapshots and screenshots.
