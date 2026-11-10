@@ -26,7 +26,7 @@ for (const file of ['tests/root-overflow.html', 'tests/root-overflow.js']) files
 for (const file of ['screenshot.js', 'tests/screenshot.html', 'tests/screenshot-browser.js', 'tests/loop.html', 'tests/loop-browser.js']) files.set(`/${file}`, file);
 const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 Object.assign(types, { wasm: 'application/wasm', riv: 'application/octet-stream', svg: 'image/svg+xml', png: 'image/png', md: 'text/plain; charset=utf-8' });
-export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || defaultModels.openrouter, geminiApiKey = process.env.GEMINI_API_KEY, geminiModel = process.env.GEMINI_MODEL || defaultModels.gemini, groqApiKey = process.env.GROQ_API_KEY, groqModel = process.env.GROQ_MODEL || defaultModels.groq, extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
+export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || defaultModels.openrouter, geminiApiKey = process.env.GEMINI_API_KEY, geminiModel = process.env.GEMINI_MODEL || defaultModels.gemini, extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
   const origin = /^[a-p]{32}$/.test(extensionId || '') ? `chrome-extension://${extensionId}` : null;
   let generating = false;
   const json = (response, status, body) => {
@@ -47,7 +47,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
         // Chrome can omit Origin on extension GET requests. The panel uses a read-only
         // POST so the browser supplies Origin; both methods enforce the same exact ID.
         if (!['GET', 'POST'].includes(request.method)) { json(response, 405, { error: 'Use GET or POST.' }); return; }
-        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel, groqApiKey, groqModel })); return;
+        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel })); return;
       }
       if (request.method !== 'POST') { json(response, 405, { error: 'Use POST.' }); return; }
       if (!request.headers['content-type']?.startsWith('application/json')) { json(response, 415, { error: 'Use application/json.' }); return; }
@@ -71,7 +71,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
           response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
           response.write('\n');
         }
-        try { json(response, 200, await generateScript(body, { apiKey, model, geminiApiKey, geminiModel, groqApiKey, groqModel, fetchImpl, signal: controller.signal })); }
+        try { json(response, 200, await generateScript(body, { apiKey, model, geminiApiKey, geminiModel, fetchImpl, signal: controller.signal })); }
         finally { generating = false; response.removeListener('close', disconnected); }
       } catch (error) { json(response, error.status || 500, { error: error instanceof APIError ? error.message : 'ClickFlow could not process this request.', ...(error instanceof APIError && error.code ? { code: error.code } : {}), ...(typeof error.action === 'string' ? { action: error.action } : {}), ...(typeof error.script === 'string' ? { script: error.script } : {}) }); }
       return;
