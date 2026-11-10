@@ -34,7 +34,7 @@ async function setup(options = {}) {
   };
   const ctx = { chrome, console, importScripts() {}, RelayExtension: {}, ClickFlowController: { create: () => controller },
     RelayProviders: { create: () => ({ refresh: options.configuration || (async () => ({ providers: [] })) }) },
-    ClickFlowStorage: { ready: Promise.resolve(), getItem: () => 'groq', subscribe() {} },
+    ClickFlowStorage: { ready: Promise.resolve(), getItem: () => 'openrouter', subscribe() {} },
   };
   vm.createContext(ctx);
   vm.runInContext(await readFile(new URL('../launcher-attachment.js', import.meta.url), 'utf8'), ctx);

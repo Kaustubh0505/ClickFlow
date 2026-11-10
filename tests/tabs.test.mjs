@@ -247,12 +247,6 @@ test('Direct Gemini selection stays pinned across a tab transition and destinati
   assert.deepEqual(h.requests.map(item => Boolean(item.screenshot)), [true, true, false]);
   assert.equal(h.requests.at(-1).history.length, 2);
 });
-test('Groq selection stays pinned through tab transition and ordinary continuation', async () => {
-  const h = await harness({ provider: 'groq', actions: ['relay.switchTab("t2");', 'relay.click("e1");', ''] }); await h.run();
-  assert.equal(h.progress.at(-1).status, 'Model reports complete');
-  assert.ok(h.requests.every(item => item.provider === 'groq'));
-  assert.deepEqual(h.requests.map(item => Boolean(item.screenshot)), [true, true, false]);
-});
 test('Provider failures after switching retain partial results and never trigger recovery', async () => {
   const h = await harness({ duringRequest: ({ requests }) => { if (requests.length === 2) throw Error('Network unavailable'); } });
   await h.run();
