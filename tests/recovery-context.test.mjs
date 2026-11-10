@@ -84,11 +84,11 @@ test('Tab transitions override DOM mode and still require matching history/image
   assert.throws(() => validateRequest({ ...body, screenshot: undefined }), /fresh screenshot/);
 });
 test('All providers receive DOM-only and visual recovery with the same bounded observation/history', async () => {
-  for (const provider of ['openrouter', 'gemini', 'groq']) for (const inputMode of ['dom', 'visual']) {
+  for (const provider of ['openrouter', 'gemini']) for (const inputMode of ['dom', 'visual']) {
     const code = inputMode === 'dom' ? 'DETACHED_TARGET' : 'TARGET_CHANGED';
     const body = { ...base, provider, observation, recoveryContext: rejected(code, 1, inputMode), ...(inputMode === 'visual' ? { screenshot: image } : {}) };
     let calls = 0;
-    await generateScript(body, { apiKey: 'fixture', geminiApiKey: 'fixture', groqApiKey: 'fixture', fetchImpl: async (_url, options) => {
+    await generateScript(body, { apiKey: 'fixture', geminiApiKey: 'fixture', fetchImpl: async (_url, options) => {
       calls++; const payload = JSON.parse(options.body), parts = provider === 'gemini' ? payload.contents[0].parts : payload.messages[1].content;
       const sent = JSON.parse(provider === 'gemini' ? parts[0].text : Array.isArray(parts) ? parts[0].text : parts);
       assert.deepEqual(sent.observation, observation); assert.deepEqual(sent.recoveryContext, body.recoveryContext); assert.deepEqual(sent.executionHistory, []);

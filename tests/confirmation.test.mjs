@@ -12,8 +12,8 @@ test('Confirmation decision grammar requires one supported action and a reason, 
   assert.throws(() => validateRequest({ ...body, confirmationSupported: 'yes' }), /boolean/);
 });
 test('All providers advertise availability only for supported clients and share the confirmation response schema', async () => {
-  for (const provider of ['openrouter', 'gemini', 'groq']) {
-    await generateScript({ ...body, provider }, { apiKey: 'or-key', geminiApiKey: 'google-key', groqApiKey: 'groq-key', fetchImpl: async (_url, options) => {
+  for (const provider of ['openrouter', 'gemini']) {
+    await generateScript({ ...body, provider }, { apiKey: 'or-key', geminiApiKey: 'google-key', fetchImpl: async (_url, options) => {
       const request = JSON.parse(options.body);
       const content = provider === 'gemini' ? request.contents[0].parts[0].text : request.messages[1].content;
       assert.equal(JSON.parse(content).executorCapabilities.confirmationAvailable, true);

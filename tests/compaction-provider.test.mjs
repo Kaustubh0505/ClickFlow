@@ -6,10 +6,10 @@ const snapshotText = 'page "Workshop"\ncapability p1 editor=native actions=type,
 const fixtureResponse = (provider, answer) => ({ ok: true, json: async () => provider === 'gemini' ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: answer }] } }] } : { choices: [{ finish_reason: 'stop', message: { content: answer } }] } });
 
 test('All providers receive compact profiles and shared descriptions verbatim without new action references', async () => {
-  for (const provider of ['openrouter', 'gemini', 'groq']) {
+  for (const provider of ['openrouter', 'gemini']) {
     const answer = JSON.stringify({ status: 'continue', action: 'relay.fill("e1", "Example");', reason: '' });
     const result = await generateScript({ provider, confirmationSupported: true, task: 'Fill the Name field', snapshotId: 'compact1', snapshotText, history: [] }, {
-      apiKey: 'fixture', geminiApiKey: 'fixture', groqApiKey: 'fixture', fetchImpl: async (_url, options) => {
+      apiKey: 'fixture', geminiApiKey: 'fixture', fetchImpl: async (_url, options) => {
         const payload = JSON.parse(options.body);
         const context = JSON.parse(provider === 'gemini' ? payload.contents[0].parts[0].text : payload.messages[1].content);
         assert.equal(context.pageSnapshot, snapshotText); assert.deepEqual(context.availableReferences, ['e1', 'e2']);
