@@ -10,7 +10,7 @@ Mutable context is excluded from the local control identity used by the runtime.
 
 ## Validation
 
-- **73 Node tests pass**, covering provider adapters, parser, confirmation, screenshot requests, orchestration, tab transitions, limits and the backend's unchanged 12,000-character compatibility ceiling. New coverage checks that OpenRouter, Gemini and Groq receive the exact enriched snapshot and only actual control references.
+- **73 Node tests pass**, covering provider adapters, parser, confirmation, screenshot requests, orchestration, tab transitions, limits and the backend's unchanged 12,000-character compatibility ceiling. New coverage checks that OpenRouter and Gemini receive the exact enriched snapshot and only actual control references.
 - **115 browser checks pass**: extractor 23, viewport 16, action runtime 13, editing 16, settling 6, screenshots 5, root-overflow 7, confirmation 14, form/popup context 15.
 - Context checks cover repeated buttons, nested fieldsets, active-form priority, visible errors, portalled popup relationships, missing endpoints, focus/description changes, budget reprioritization, replaced targets, hidden/inert/clipped/covered text, editable-value privacy, open shadows/slots, modal exclusion, closed dropdowns/iframes, strict budgets and escaping.
 - The synthetic popup demo was exercised in the in-app browser: open Workshop attendance, expand Session, choose Evening, then Continue. The page displayed **Workshop draft prepared: Evening.** Billing remained empty. This was a direct UI fixture check, not an installed-extension model-driven run. Evidence: [demo result](context-demo-result.png).

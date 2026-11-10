@@ -21,6 +21,6 @@ Evidence: [awaiting review](confirmation-installed-awaiting.png), [observed comp
 
 ## Limits and remaining gaps
 
-No real email, deletion, publishing or purchase occurred. Local counters have no external submission. Live confirmation was checked with the configured Gemini model; OpenRouter and Groq confirmation contracts were tested with fixture responses. Installed real-time expiry, navigation interruption and every failure combination were verified in controller/runtime fixtures rather than each being repeated with a live provider.
+No real email, deletion, publishing or purchase occurred. Local counters have no external submission. Live confirmation was checked with the configured Gemini model; OpenRouter confirmation contracts were tested with fixture responses. Installed real-time expiry, navigation interruption and every failure combination were verified in controller/runtime fixtures rather than each being repeated with a live provider.
 
 Detection combines model classification with DOM label/destination/native-submission heuristics; it cannot universally detect every site's side effects. The generic card requires reviewing the actual website and does not verify complete recipients, content, deletion targets or totals. Document-fallback comparison is conservative and unrelated changes inside its scope can invalidate approval. Dispatch alone is not verification of an external task's success. Browser-tab URLs cannot be approved as transactions; perform transaction activation on its destination page.
