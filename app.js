@@ -14,10 +14,10 @@ function renderProviderSettings() {
   const state = providerSettings.state(), selected = providerSettings.selection();
   $('#model-provider').value = state.selected;
   $('#model-provider').disabled = Boolean(extension?.busy);
-  const keyName = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
+  const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
   $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking the local server…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
   if (extension) {
-    $('.preview-badge').textContent = { gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter' }[selected.id];
+    $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
     $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
     $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. API keys stay in the local server. One action runs per step, up to ten commands. Provider quotas apply.`;
     $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
@@ -385,3 +385,7 @@ if (extension?.subscribe) {
   });
   ClickFlowStorage.subscribe(keys => { if (!extension.busy && keys.includes('clickflow-provider')) providerSettings.refresh(); });
 }
+
+$('#action-animations').checked = preferenceStorage.getItem('clickflow-action-animations') !== 'false';
+$('#action-animations').addEventListener('change', event => preferenceStorage.setItem('clickflow-action-animations', String(event.target.checked)));
+globalThis.ClickFlowStorage?.ready.then(() => { $('#action-animations').checked = preferenceStorage.getItem('clickflow-action-animations') !== 'false'; });
