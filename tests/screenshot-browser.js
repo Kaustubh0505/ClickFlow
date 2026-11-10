@@ -8,6 +8,19 @@
     const decoded = new Image(); decoded.src = jpeg; await decoded.decode();
     check(decoded.naturalWidth === 1280 && decoded.naturalHeight === 720, 'Landscape image resizes to 1280 × 720');
     check(jpeg.startsWith('data:image/jpeg;base64,') && atob(jpeg.split(',')[1]).length <= 1048576, 'Output is a decodable JPEG under 1 MiB');
+    const worker = new Worker('screenshot-worker.js');
+    try {
+      const result = await new Promise((resolve, reject) => {
+        worker.onmessage = event => resolve(event.data);
+        worker.onerror = event => reject(new Error(event.message));
+        worker.postMessage(source.toDataURL('image/jpeg'));
+      });
+      if (result.error) throw new Error(result.error);
+      const workerImage = new Image();
+      workerImage.src = result.jpeg;
+      await workerImage.decode();
+      check(workerImage.naturalWidth === 1280 && workerImage.naturalHeight === 720, 'Worker produces a matching JPEG using OffscreenCanvas');
+    } finally { worker.terminate(); }
     document.querySelector('#synthetic').value = jpeg;
     source.width = 800; source.height = 1600;
     const portrait = new Image(); portrait.src = await RelayScreenshot.resize(source.toDataURL()); await portrait.decode();

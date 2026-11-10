@@ -2,12 +2,11 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = Object.freeze({ maxElements: 80, maxChars: 6000 });
+  const DEFAULTS = Object.freeze({ maxElements: 80, maxChars: 9000 });
   const NAME_LIMIT = 100;
   const DESCRIPTION_LIMIT = 60;
-  const ID_LIMIT = 80;
-  const CONTEXT_LINES = 8;
-  const CONTEXT_CHARS = 600;
+  const CONTEXT_LINES = 20;
+  const CONTEXT_CHARS = 2500;
   const NOTICE = '[truncated: output limits reached]';
   const IGNORE = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD']);
   const CONTROL_ROLES = new Set([
@@ -18,12 +17,14 @@
   const CONTEXT_ROLES = new Set(['heading', 'alert', 'status', 'dialog', 'alertdialog']);
   const KNOWN_ROLES = new Set([...CONTROL_ROLES, ...CONTEXT_ROLES]);
   const clean = (value) => String(value ?? '').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/gu, ' ').trim();
+  const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns(node));
 
   function composedParent(node) {
     return node.assignedSlot || node.parentElement || node.getRootNode()?.host || null;
   }
 
   function children(node) {
+    if (ownUI(node)) return [];
     if (node.nodeType === 1) {
       if (IGNORE.has(node.tagName)) return [];
       if (node.localName === 'slot') {
@@ -41,7 +42,7 @@
     const stack = [doc.documentElement];
     while (stack.length) {
       const node = stack.pop();
-      if (!node || seen.has(node)) continue;
+      if (!node || seen.has(node) || ownUI(node)) continue;
       seen.add(node);
       if (node.nodeType === 1) {
         if (IGNORE.has(node.tagName)) continue;
@@ -87,6 +88,7 @@
   }
 
   function getCapabilities(node) {
+    const numeric = node.localName === 'input' && ['number', 'range'].includes(node.type);
     const native = node.localName === 'textarea' || (node.localName === 'input' && ['text', 'search', 'email', 'url', 'tel'].includes(node.type));
     const host = node.isContentEditable && !composedParent(node)?.isContentEditable;
     let protectedContent = false;
@@ -101,11 +103,18 @@
     }
     const disabled = node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true';
     const readonly = Boolean(node.readOnly) || node.getAttribute('aria-readonly') === 'true';
-    const editor = native ? 'native' : host && !protectedContent ? 'contenteditable' : host || ['textbox', 'searchbox', 'combobox'].includes(explicitRole(node)) || node.localName === 'input' ? 'unsupported' : 'none';
-    const canEdit = !disabled && !readonly && (editor === 'native' || editor === 'contenteditable');
-    const actions = canEdit ? ['type', 'fill', 'clear', 'selectText'] : [];
+    const editor = numeric ? 'numeric' : native ? 'native' : host && !protectedContent ? 'contenteditable' : host || ['textbox', 'searchbox', 'combobox'].includes(explicitRole(node)) || node.localName === 'input' ? 'unsupported' : 'none';
+    const canEdit = !disabled && !readonly && ['native', 'contenteditable', 'numeric'].includes(editor);
+    const actions = canEdit ? numeric ? ['setValue'] : ['type', 'fill', 'clear', 'selectText'] : [];
+    if (!disabled && !readonly && node.localName === 'input' && node.type === 'radio') actions.push('choose');
+    const style = node.ownerDocument.defaultView.getComputedStyle(node);
+    const directions = [];
+    if (/^(auto|scroll|overlay)$/.test(style.overflowY) && node.scrollHeight > node.clientHeight) directions.push('up', 'down');
+    if (/^(auto|scroll|overlay)$/.test(style.overflowX) && node.scrollWidth > node.clientWidth) directions.push('left', 'right');
+    if (directions.length) actions.push('scrollIn');
     if (!disabled && typeof node.focus === 'function') actions.push('focus');
-    return Object.freeze({ editor, canEdit, disabled, readonly, actions: Object.freeze(actions) });
+    if (canEdit && !numeric) actions.push('appendText');
+    return Object.freeze({ editor, canEdit, disabled, readonly, directions, actions: Object.freeze(actions) });
   }
 
   function capture(options = {}) {
@@ -130,10 +139,10 @@
       if (!styles.has(node)) styles.set(node, view.getComputedStyle(node));
       return styles.get(node);
     };
-    const clip = (value, limit, normalize = true) => {
+    const clip = (value, limit, normalize = true, countClipping = true) => {
       const text = normalize ? clean(value) : String(value);
       if (text.length <= limit) return text;
-      clippedFields++;
+      if (countClipping) clippedFields++;
       let end = limit - 1;
       if (/[\uD800-\uDBFF]/.test(text[end - 1] || '')) end--;
       return text.slice(0, end) + '…';
@@ -181,6 +190,7 @@
     }
     function hitAt(x, y) {
       let hit = doc.elementFromPoint(x, y);
+      if (ownUI(hit)) hit = doc.elementsFromPoint(x, y).find(node => !ownUI(node));
       const seen = new Set();
       while (hit?.shadowRoot && !seen.has(hit)) {
         seen.add(hit);
@@ -323,7 +333,7 @@
         const parent = composedParent(node);
         if (parent && !['body', 'html'].includes(parent.localName)) {
           const neighbor = [node.previousElementSibling, node.nextElementSibling].find((sibling) => sibling && /^(P|SMALL)$/.test(sibling.tagName) && visible(sibling));
-          if (neighbor) description = textOf(neighbor, false, DESCRIPTION_LIMIT);
+          if (neighbor) { const text = textOf(neighbor, false, DESCRIPTION_LIMIT); if (!isGenericStatusText(neighbor, text)) description = text; }
         }
       }
       return description && description !== name ? description : '';
@@ -355,7 +365,7 @@
         if (labels.length) states.push(`selected=${quote(labels.join(', '), DESCRIPTION_LIMIT)}`);
         if (options.length > 1 || (!labels.length && options.length)) states.push(`selectedCount=${options.length}`);
         if (!options.length) states.push('empty');
-      } else if (['textbox', 'searchbox', 'spinbutton', 'fileinput'].includes(role) || getCapabilities(node).editor === 'native' || node.isContentEditable) {
+      } else if (['textbox', 'searchbox', 'spinbutton', 'fileinput'].includes(role) || ['native', 'numeric'].includes(getCapabilities(node).editor) || node.isContentEditable) {
         const filled = 'value' in node ? Boolean(node.value?.length) : Boolean(node.textContent?.trim());
         states.push(filled ? 'filled' : 'empty');
       }
@@ -367,27 +377,53 @@
     });
     const ariaModals = nodes.filter((node) => ['dialog', 'alertdialog'].includes(explicitRole(node)) && node.getAttribute('aria-modal') === 'true' && visible(node, false));
     // Focus identifies the active top-layer modal even when dialogs opened out of DOM order.
-    let focus = doc.activeElement;
+    let focus = globalThis.ClickFlowPageUI?.activeElement() || doc.activeElement;
     while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
     let focusedModal = null;
     for (let current = focus; current; current = composedParent(current)) {
-      if (nativeModals.includes(current)) { focusedModal = current; break; }
+      if (nativeModals.includes(current) || (!nativeModals.length && ariaModals.includes(current))) { focusedModal = current; break; }
     }
     const activeModal = focusedModal || nativeModals.at(-1) || ariaModals.at(-1);
-    const inModal = (node) => {
-      if (!activeModal) return true;
-      for (let current = node; current; current = composedParent(current)) if (current === activeModal) return true;
-      return false;
+    const isGroup = node => node?.matches?.('form,dialog,fieldset,section,[role="form"],[role="dialog"],[role="alertdialog"],[role="region"]');
+    const nearestGroup = node => {
+      for (let current = composedParent(node); current; current = composedParent(current)) if (isGroup(current)) return current;
+      return null;
     };
+    let surface = activeModal, form = null;
+    for (let current = focus; current; current = composedParent(current)) {
+      if (!surface && current.matches('dialog[open],[role="dialog"],[role="alertdialog"],:popover-open')) surface = current;
+      if (!form && current.matches('form,[role="form"]')) form = current;
+    }
+    const workingArea = surface || form;
+    const owners = workingArea ? nodes.filter(node => contains(workingArea, node)) : focus ? [focus] : [];
+    const ownedRoots = owners.flatMap(node => [...references(node, 'aria-controls'), ...references(node, 'aria-owns')]);
+    const inWork = node => Boolean((workingArea && contains(workingArea, node)) || ownedRoots.some(root => contains(root, node)) || node === focus);
+    const inModal = node => !activeModal || inWork(node);
+    const associatedStatuses = new Set();
+    for (const node of nodes) if (controlRole(node)) for (const attribute of ['aria-labelledby', 'aria-describedby', 'aria-errormessage', 'aria-controls', 'aria-owns', 'aria-activedescendant']) {
+      for (const related of references(node, attribute)) associatedStatuses.add(related);
+    }
+    const genericStatuses = new Set(nodes.filter(node => explicitRole(node) === 'status' && !controlRole(node) && ![...associatedStatuses].some(related => contains(related, node)) && inModal(node) && visible(node) && ['ready', 'idle', 'standing by'].includes(clean(nameOf(node)).toLowerCase())));
+    function isGenericStatusText(node, text) { return genericStatuses.has(node) || [...genericStatuses].some(status => contains(node, status) && clean(nameOf(status)) === text); }
 
     const controls = [];
     const contexts = [];
+    const groupRecords = [], independentGroups = new Set(), descriptionContexts = new Map();
+    const identities = new Map();
+    const waitIdentities = new Map();
+    const orders = new Map(nodes.map((node, order) => [node, order]));
     const contextKeys = new Set();
+    const addContext = (node, key, render, priority = inWork(node) ? 1 : 3) => {
+      if (contextKeys.has(key)) return;
+      const entry = { order: orders.get(node) ?? 0, priority, render };
+      contextKeys.add(key); contexts.push(entry); return entry;
+    };
     let candidates = 0;
     let frameCount = 0;
     for (let order = 0; order < nodes.length; order++) {
       const node = nodes[order];
-      const role = controlRole(node);
+      const capabilities = getCapabilities(node);
+      const role = controlRole(node) || (capabilities.directions.length && (inWork(node) || node.hasAttribute('aria-label') || node.hasAttribute('aria-labelledby')) ? 'region' : '');
       if (role) candidates++;
       let kind = '';
       const explicit = explicitRole(node);
@@ -402,61 +438,234 @@
       if (role) {
         const name = nameOf(node);
         const description = descriptionOf(node, name);
-        const tail = [role, quote(name || '(unlabeled)'), ...statesOf(node, role)];
-        const capabilities = getCapabilities(node);
-        if (capabilities.editor !== 'none') tail.push(`editor=${capabilities.editor}`, `actions=${capabilities.actions.join(',') || 'none'}`);
+        const states = statesOf(node, role);
+        const base = [role, quote(name || '(unlabeled)'), ...states].join(' ');
+        const numericMetadata = capabilities.editor === 'numeric' ? ['min', 'max', 'step'].filter(attr => node.hasAttribute(attr)).map(attr => `${attr}=${quote(node.getAttribute(attr), 40)}`).join(' ') : '';
+        const capability = capabilities.editor !== 'none' || capabilities.actions.includes('choose') || capabilities.directions.length ? [`editor=${capabilities.editor} actions=${capabilities.actions.join(',') || 'none'}`, numericMetadata, capabilities.directions.length ? `directions=${capabilities.directions.join(',')}` : ''].filter(Boolean).join(' ') : '';
         const domId = node.getAttribute('id');
-        if (domId) tail.push(`id=${JSON.stringify(clip(domId, ID_LIMIT, false)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}`);
-        if (description) tail.push(`description=${quote(description, DESCRIPTION_LIMIT)}`);
-        controls.push({ order, node, tail: tail.join(' ') });
+        // Full IDs stay local. Profile labels and descriptions never enter identity.
+        identities.set(node, { role, name: name || '(unlabeled)', states: states.filter(state => !['empty', 'filled'].includes(state)), capability, domId });
+        waitIdentities.set(node, JSON.stringify([role, name, domId, node.localName, node.getAttribute('type'), node.getAttribute('readonly'), node.getAttribute('aria-readonly')]));
+        const descriptionToken = description ? quote(description, DESCRIPTION_LIMIT) : '';
+        controls.push({ order, node, description, descriptionToken, base, capability, domId, labelKey: JSON.stringify([role, name]), priority: node === focus ? -2 : !inWork(node) ? 2 : capabilities.canEdit || role === 'option' || (role === 'button' && name) ? -1 : 0 });
         continue;
       }
       if (kind) {
+        if (genericStatuses.has(node)) continue;
         if (kind === 'frame') frameCount++;
         const name = kind === 'frame' ? clean(node.title) || '(untitled)' : nameOf(node);
         if (!name && kind !== 'dialog' && kind !== 'alertdialog') continue;
         const limit = ['alert', 'status'].includes(kind) ? DESCRIPTION_LIMIT : NAME_LIMIT;
         const line = `${kind} ${quote(name, limit)}${kind === 'frame' ? ' [not inspected]' : ''}`;
         // Frames represent separate boundaries, even when their titles match.
-        if (kind !== 'frame' && contextKeys.has(line)) continue;
-        contextKeys.add(line); contexts.push({ order, line });
+        addContext(node, kind === 'frame' ? node : line, () => line);
       }
     }
 
-    // Reserve room for a truncation notice, then allocate controls before optional context.
-    const available = maxChars - NOTICE.length - 1;
+    const candidatesByNode = new Map(controls.map(entry => [entry.node, entry]));
+    const groupNames = new Map(), clippedGroupNames = new Set();
+    const groupName = node => {
+      if (groupNames.has(node)) return groupNames.get(node);
+      const named = clean(node.getAttribute('aria-label')) || clean(references(node, 'aria-labelledby').map(ref => nameOfReference(ref, new Set([node]))).join(' ')) || clean(node.title);
+      if (named) {
+        if (named.length > NAME_LIMIT) clippedGroupNames.add(node);
+        const result = clip(named, NAME_LIMIT, true, false); groupNames.set(node, result); return result;
+      }
+      // A section heading/legend supplies a name without copying the whole form.
+      const heading = nodes.find(child => contains(node, child) && child !== node && child.matches('legend,h1,h2,h3,h4,h5,h6,[role="heading"]') && (() => {
+        for (let current = composedParent(child); current && current !== node; current = composedParent(current)) if (isGroup(current)) return false;
+        return true;
+      })() && inModal(child) && visible(child));
+      const result = heading ? textOf(heading) : ''; groupNames.set(node, result); return result;
+    };
+    for (const group of nodes.filter(isGroup)) {
+      if (!inModal(group) || suppressed(group)) continue;
+      const members = controls.filter(entry => contains(group, entry.node));
+      if (!members.length) continue;
+      const name = groupName(group);
+      const mandatory = group.matches('form,fieldset,dialog,[role="form"],[role="dialog"],[role="alertdialog"]');
+      if (!name && group !== workingArea && !mandatory) continue;
+      const kind = group.getAttribute('role') || group.localName;
+      const record = { node: group, members, mandatory };
+      groupRecords.push(record);
+      const contextEntry = addContext(group, group, refs => {
+        const ids = members.map(entry => refs.get(entry.node)).filter(Boolean);
+        return ids.length && !omitGroup(record, refs) ? `group ${quote(kind)} ${quote(name || '(unnamed)')} members=${ids.join(',')}${group === workingArea ? ' active' : ''}` : '';
+      }, group === workingArea ? 0 : inWork(group) ? 1 : 3);
+      if (contextEntry) contextEntry.groupNode = group;
+    }
+    const associatedText = new Set();
+    for (const entry of controls) {
+      const node = entry.node;
+      const invalid = node.getAttribute('aria-invalid');
+      const invalidState = invalid && invalid !== 'false' ? invalid : node.willValidate && !node.validity.valid ? 'true' : '';
+      if (invalidState) independentGroups.add(nearestGroup(node));
+      const facts = [node === focus ? 'focused' : '', invalidState ? `invalid=${quote(invalidState, 20)}` : ''].filter(Boolean).join(' ');
+      if (facts) addContext(node, `state:${entry.order}`, refs => refs.has(node) ? `state ${refs.get(node)} ${facts}` : '', inWork(node) ? 0 : 2);
+      for (const [attribute, kind] of [['aria-errormessage', 'error'], ['aria-describedby', 'description']]) {
+        for (const related of references(node, attribute)) {
+          associatedText.add(related);
+          if (!inModal(related) || !visible(related)) continue;
+          const text = textOf(related, false, 160);
+          if (text) independentGroups.add(nearestGroup(node));
+          if (kind === 'description' && text === entry.description) continue;
+          if (text && kind === 'description') {
+            const key = text.endsWith('…') ? related : text;
+            if (!descriptionContexts.has(key)) descriptionContexts.set(key, { related, textToken: quote(text, 160), members: new Set(), priority: 2 });
+            const shared = descriptionContexts.get(key); shared.members.add(node); shared.priority = Math.min(shared.priority, inWork(node) ? 0 : 2);
+          } else if (text) addContext(related, `${kind}:${entry.order}:${orders.get(related)}`, refs => refs.has(node) ? `${kind} ${refs.get(node)} ${quote(text, 160)}` : '', inWork(node) ? 0 : 2);
+        }
+      }
+      for (const [attribute, kind] of [['aria-controls', 'controls'], ['aria-owns', 'owns'], ['aria-activedescendant', 'activeDescendant']]) {
+        const endpoints = references(node, attribute).filter(other => candidatesByNode.has(other));
+        if (endpoints.length) independentGroups.add(nearestGroup(node));
+        if (endpoints.length) addContext(node, `${kind}:${entry.order}`, refs => {
+          const ids = endpoints.map(other => refs.get(other)).filter(Boolean);
+          return refs.has(node) && ids.length ? `relation ${refs.get(node)} ${kind}=${ids.join(',')}` : '';
+        }, inWork(node) ? 0 : 2);
+      }
+    }
+    for (const shared of descriptionContexts.values()) addContext(shared.related, shared, refs => {
+      const ids = [...shared.members].map(node => refs.get(node)).filter(Boolean);
+      return ids.length ? `description ${ids.join(',')} ${shared.textToken}` : '';
+    }, shared.priority);
+    // Brief prose belongs to a nearby named group/working area, never a page wrapper.
+    for (const node of nodes) {
+      if (!node.matches('p,small,[role="note"]') || CONTEXT_ROLES.has(explicitRole(node)) || genericStatuses.has(node) || associatedText.has(node) || !inModal(node) || !visible(node)) continue;
+      const group = nearestGroup(node);
+      if (!group || (!inWork(node) && !groupName(group))) continue;
+      // Avoid duplicate prose wrappers; only the innermost candidate contributes text.
+      if (node.querySelector('p,small,[role="note"]')) continue;
+      const text = textOf(node, false, 160);
+      if (isGenericStatusText(node, text)) continue;
+      const members = controls.filter(entry => contains(group, entry.node));
+      if (text && members.length) independentGroups.add(group);
+      if (text) addContext(node, `instruction:${orders.get(node)}`, refs => {
+        const ids = members.map(entry => refs.get(entry.node)).filter(Boolean);
+        return ids.length ? `instruction ${quote(text, 160)} for=${ids.join(',')}` : '';
+      }, inWork(node) ? 0 : 3);
+    }
+    function usefulGroup(record, refs) {
+      return record.mandatory || (contains(record.node, focus) && refs.has(focus)) || independentGroups.has(record.node) || record.members.some(entry => refs.has(entry.node) && controls.some(other => refs.has(other.node) && !contains(record.node, other.node) && other.labelKey === entry.labelKey));
+    }
+    function omitGroup(record, refs) {
+      if (record.mandatory) return false;
+      if (!usefulGroup(record, refs)) return true;
+      if (independentGroups.has(record.node)) return false;
+      const members = record.members.filter(entry => refs.has(entry.node));
+      return groupRecords.some(child => child !== record && contains(record.node, child.node) && usefulGroup(child, refs) && child.members.filter(entry => refs.has(entry.node)).length === members.length && members.every(entry => contains(child.node, entry.node)));
+    }
+
+    // Select the working area first, reserving a bounded, soft context allowance.
+    const budgetNote = (total, active) => `[visible controls omitted: ${total}, in active area: ${active}]`;
+    let available = maxChars - NOTICE.length - 1;
     let title = clip(doc.title || '(untitled)', NAME_LIMIT);
     let header = `page ${JSON.stringify(title)}`;
     let titleEscapesClipped = false;
-    while (header.length > available) {
-      title = Array.from(title).slice(0, -2).join('') + '…';
-      header = `page ${JSON.stringify(title)}`;
-      titleEscapesClipped = true;
+    function fitHeader() {
+      while (header.length > available) {
+        title = Array.from(title).slice(0, -2).join('') + '…';
+        header = `page ${JSON.stringify(title)}`;
+        titleEscapesClipped = true;
+      }
+    }
+    fitHeader();
+    const rankedControls = [...controls].sort((a, b) => a.priority - b.priority || a.order - b.order);
+    const rankedContexts = [...contexts].sort((a, b) => a.priority - b.priority || a.order - b.order);
+    function bindings(picked) { return new Map(picked.map((entry, index) => [entry.node, `e${index + 1}`])); }
+    function serializeControls(picked) {
+      const entries = [...picked].sort((a, b) => a.order - b.order), refs = bindings(entries);
+      const capabilities = new Map(), descriptions = new Map(), profileNames = new Map(), sharedDescriptions = new Set();
+      const definitions = [], metadata = [];
+      for (const entry of entries) {
+        if (entry.capability) { if (!capabilities.has(entry.capability)) capabilities.set(entry.capability, []); capabilities.get(entry.capability).push(entry); }
+        if (entry.description) {
+          // Equal truncated prefixes are not evidence of equal complete descriptions.
+          const key = entry.description.endsWith('…') ? entry.node : entry.description;
+          if (!descriptions.has(key)) descriptions.set(key, []); descriptions.get(key).push(entry);
+        }
+      }
+      for (const [capability, members] of capabilities) {
+        const name = `p${definitions.length + 1}`, definition = `capability ${name} ${capability}`;
+        const inlineCost = members.length * (capability.length + 1);
+        const profileCost = definition.length + 1 + members.length * (` profile=${name}`).length;
+        if (members.length < 2 || profileCost >= inlineCost) continue;
+        profileNames.set(capability, name); definitions.push(definition);
+      }
+      for (const members of descriptions.values()) {
+        const token = members[0].descriptionToken;
+        const line = `description ${members.map(entry => refs.get(entry.node)).join(',')} ${token}`;
+        if (members.length < 2 || line.length + 1 >= members.reduce((sum, entry) => sum + (` description=${entry.descriptionToken}`).length, 0)) continue;
+        for (const entry of members) sharedDescriptions.add(entry);
+        metadata.push({ order: members[0].order + 0.1, line });
+      }
+      const rows = entries.map(entry => {
+        const profile = profileNames.get(entry.capability);
+        const capability = profile ? `profile=${profile}` : entry.capability;
+        const description = entry.description && !sharedDescriptions.has(entry) ? `description=${entry.descriptionToken}` : '';
+        return { order: entry.order, line: [`[${refs.get(entry.node)}]`, entry.base, capability, description].filter(Boolean).join(' ') };
+      });
+      const size = [...definitions, ...rows.map(row => row.line), ...metadata.map(row => row.line)].reduce((sum, line) => sum + line.length + 1, 0);
+      const inlineSize = entries.reduce((sum, entry) => sum + [`[${refs.get(entry.node)}]`, entry.base, entry.capability, entry.description ? `description=${entry.descriptionToken}` : ''].filter(Boolean).join(' ').length + 1, 0);
+      return { entries, refs, definitions, metadata, rows, size, encodingCharactersSaved: inlineSize - size, sharedDescriptionCount: metadata.length };
+    }
+    function selectControls(reserve, pinned = []) {
+      let serialized = serializeControls(pinned);
+      const picked = new Set(pinned);
+      for (const entry of rankedControls) {
+        if (picked.has(entry) || picked.size >= maxElements) continue;
+        const proposed = serializeControls([...picked, entry]);
+        if (header.length + proposed.size > available - reserve) continue;
+        picked.add(entry); serialized = proposed;
+      }
+      return serialized;
+    }
+    function selectContexts(refs, allowance, entries = rankedContexts) {
+      let used = 0; const picked = [];
+      for (const entry of entries) {
+        const line = entry.render(refs);
+        if (!line || picked.some(item => item.line === line) || picked.length >= CONTEXT_LINES || used + line.length + 1 > Math.min(CONTEXT_CHARS, allowance)) continue;
+        picked.push({ ...entry, line }); used += line.length + 1;
+      }
+      return { picked, used };
+    }
+    // Estimate useful context with all candidate bindings, then return unused space.
+    function initialSelection() {
+      const provisional = selectContexts(bindings(controls), Math.max(0, available - header.length), rankedContexts.filter(entry => entry.priority < 2));
+      return selectControls(Math.min(provisional.used, Math.max(0, available - header.length - 200)));
+    }
+    let serialized = initialSelection();
+    if (serialized.entries.length < controls.length) {
+      available -= budgetNote(controls.length, controls.length).length + 1;
+      fitHeader();
+      serialized = initialSelection();
     }
     if (titleEscapesClipped) clippedFields++;
-    let used = header.length;
-    const selected = [];
-    let dropped = 0;
-    let includedControls = 0;
-    for (const entry of controls) {
-      const id = `e${includedControls + 1}`;
-      const line = `[${id}] ${entry.tail}`;
-      if (includedControls >= maxElements || used + line.length + 1 > available) { dropped++; rejected.budget++; continue; }
-      selected.push({ order: entry.order, line }); registry.set(id, entry.node);
-      includedControls++; used += line.length + 1;
-    }
-    let includedContext = 0;
-    let contextChars = 0;
-    for (const entry of contexts) {
-      if (includedContext >= CONTEXT_LINES || contextChars + entry.line.length + 1 > CONTEXT_CHARS || used + entry.line.length + 1 > available) { dropped++; continue; }
-      selected.push(entry); used += entry.line.length + 1; includedContext++;
-      contextChars += entry.line.length + 1;
-    }
+    let context = selectContexts(serialized.refs, available - header.length - serialized.size);
+    // Only add controls on the second pass: never evict controls whose context was chosen.
+    serialized = selectControls(context.used, serialized.entries);
+    const { entries: pickedControls, refs } = serialized;
+    context = selectContexts(refs, Math.max(0, available - header.length - serialized.size));
+    for (const entry of pickedControls) registry.set(refs.get(entry.node), entry.node);
+    const selected = [...serialized.rows, ...serialized.metadata];
+    selected.push(...context.picked);
+    clippedFields += context.picked.filter(entry => entry.groupNode && clippedGroupNames.has(entry.groupNode)).length;
+    const includedControls = pickedControls.length, includedContext = context.picked.length;
+    const omittedGroups = groupRecords.filter(record => record.members.some(entry => refs.has(entry.node)) && omitGroup(record, refs)).length;
+    const seenContext = new Set(); let duplicateContexts = 0;
+    for (const entry of contexts) { const line = entry.render(refs); if (!line) continue; if (seenContext.has(line)) duplicateContexts++; else seenContext.add(line); }
+    const candidateContext = contexts.length - omittedGroups - duplicateContexts;
+    const omittedContext = candidateContext - includedContext;
+    const dropped = controls.length - includedControls + omittedContext;
+    rejected.budget = controls.length - includedControls;
     selected.sort((a, b) => a.order - b.order);
     const truncated = dropped > 0 || clippedFields > 0;
-    const text = [header, ...selected.map((entry) => entry.line), ...(truncated ? [NOTICE] : [])].join('\n');
+    const activeOmitted = controls.filter(entry => !refs.has(entry.node) && inWork(entry.node)).length;
+    const note = budgetNote(rejected.budget, activeOmitted);
+    const text = [header, ...serialized.definitions, ...selected.map((entry) => entry.line), ...(rejected.budget ? [note] : []), ...(truncated ? [NOTICE] : [])].join('\n');
     return {
       text,
+      scrollBoundary: surface,
       stats: Object.freeze({
         scannedElements: nodes.length,
         rejections: Object.freeze(rejected),
@@ -464,15 +673,29 @@
         includedControls,
         omittedCandidates: candidates - includedControls,
         includedContext,
+        candidateContext,
+        omittedContext,
+        workingArea: workingArea ? Object.freeze({ kind: workingArea.getAttribute('role') || workingArea.localName, name: groupName(workingArea) || '(unnamed)' }) : null,
+        omittedVisibleControls: rejected.budget,
+        omittedActiveControls: activeOmitted,
         omittedByBudget: dropped,
         clippedFields,
         uninspectedFrames: frameCount,
         outputChars: text.length,
         truncated,
+        compaction: Object.freeze({ removedHTMLIds: pickedControls.filter(entry => entry.domId).length, suppressedStatuses: genericStatuses.size, omittedGroups, duplicateContexts, sharedCapabilityProfiles: serialized.definitions.length, sharedDescriptions: serialized.sharedDescriptionCount, sharedContextDescriptions: [...descriptionContexts.values()].reduce((sum, shared) => sum + Math.max(0, [...shared.members].filter(node => refs.has(node)).length - 1), 0), encodingCharactersSaved: serialized.encodingCharactersSaved }),
       }),
       getElement(id) {
         const node = registry.get(id);
         return node?.isConnected && node.ownerDocument === doc ? node : null;
+      },
+      getWaitIdentity(id) {
+        return waitIdentities.get(registry.get(id)) || null;
+      },
+      // Local identity only; a DOM node lookup never registers an omitted reference.
+      getControlIdentity(elementOrId, { ignoreExpansion = false } = {}) {
+        const value = identities.get(typeof elementOrId === 'string' ? registry.get(elementOrId) : elementOrId);
+        return value ? JSON.stringify({ ...value, states: ignoreExpansion ? value.states.filter(state => !['expanded', 'collapsed'].includes(state)) : value.states }) : null;
       },
     };
   }

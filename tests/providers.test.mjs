@@ -179,3 +179,12 @@ test('Provider metadata timeout blocks readiness, and stale refreshes cannot ove
   finish({ ok: false, json: async () => ({ error: 'Stale failure' }) }); await old;
   assert.equal(manager.ready, true); assert.equal(manager.state().error, '');
 });
+
+test('A panel opened during execution loads provider metadata while keeping provider changes locked', async () => {
+  const storage = { ready: Promise.resolve(), getItem: () => 'gemini', setItem() {} };
+  const manager = await settings({ storage, isBusy: () => true });
+  await manager.refresh();
+  assert.equal(manager.selection().id, 'gemini');
+  assert.equal(manager.state().loading, false);
+  assert.throws(() => manager.select('openrouter'), /locked/);
+});

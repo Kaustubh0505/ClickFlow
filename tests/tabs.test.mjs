@@ -66,11 +66,26 @@ async function harness(options = {}) {
   };
   if (options.activationNever) sandbox.Date = class extends Date { static now() { return (this.tick = (this.tick || 0) + 6000); } };
   vm.createContext(sandbox);
-  for (const file of ['relay-script.js', 'tabs-controller.js', 'extension-client.js']) vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'), sandbox);
+  for (const file of ['relay-script.js', 'recovery-context.js', 'tabs-controller.js', 'extension-client.js']) vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'), sandbox);
+  if (options.resolveDestinations) vm.runInContext(await readFile(new URL('../destinations.js', import.meta.url), 'utf8'), sandbox);
   api = sandbox.RelayExtension;
   const controller = sandbox.RelayTabs.create({ tab: tabs[0], task: options.task || 'Open https://c.test/', signal: abort.signal });
   return { tabs, calls, chrome, sandbox, abort, controller, requests, progress, panelEvents, get captures() { return captures; }, get created() { return createCount; }, revoke() { permission = false; chrome.permissions.onRemoved.fire({ permissions: ['tabs'] }); }, run: async (callback) => api.run(options.task || 'Switch to destination', (state) => { progress.push(state); callback?.(state, { chrome, api, options }); }, { provider: options.provider }) };
 }
+test('Resolved domains permit exactly one explicit duplicate tab and ordinary requests reuse tabs', async () => {
+  const h = await harness({resolveDestinations: true, task: 'Open https://b.test/ in a new tab'});
+  const context = await h.controller.snapshot();
+  assert.equal(context.navigationIntent.newTab, true);
+  await h.controller.execute({action: 'openTab', url: 'https://b.test/'});
+  await h.controller.snapshot();
+  await assert.rejects(h.controller.execute({action: 'openTab', url: 'https://b.test/'}), error => error.code === 'TAB_UNAVAILABLE' || error.code === 'NO_PROGRESS');
+  assert.equal(h.created, 1);
+  const ordinary = await harness({resolveDestinations: true, task: 'Open https://b.test/'});
+  await ordinary.controller.snapshot();
+  await assert.rejects(ordinary.controller.execute({action: 'openTab',url: 'https://b.test/'}), {code:'TAB_UNAVAILABLE'});
+  await ordinary.controller.execute({action:'switchTab',tabRef:'t2'});
+  assert.equal(ordinary.created, 0);
+});
 test('Tab grammar and capability checks reject guessed refs, URLs, schemes and arbitrary code', () => {
   assert.equal(parser.parse('relay.switchTab("t2");')[0].tabRef, 't2');
   assert.equal(parser.parse('relay.openTab("https://c.test");')[0].url, 'https://c.test/');
@@ -199,13 +214,13 @@ test('Permission denial and feature disable preserve single-tab context; unknown
   }
   const h = await harness({ actions: Array(4).fill('relay.switchTab("t99");') }); await h.run();
   assert.equal(h.requests.length, 3); assert.equal(h.progress.at(-1).recoveryAttempts.length, 2);
-  assert.ok(h.requests.slice(1).every(r => r.recoveryContext.code === 'UNKNOWN_TAB' && r.screenshot && !r.history.length));
+  assert.ok(h.requests.slice(1).every(r => r.recoveryContext.code === 'UNKNOWN_TAB' && Boolean(r.screenshot) === (r.recoveryContext.inputMode === 'visual') && !r.history.length));
 });
 test('Ten transitions and two recoveries retain the thirteen-call/capture ceiling', async () => {
   const urls = Array.from({ length: 10 }, (_, i) => `https://new${i}.test/`);
   const actions = ['relay.switchTab("t99");', 'relay.switchTab("t99");', ...urls.map(url => `relay.openTab("${url}");`), ''];
   const h = await harness({ task: `Open ${urls.join(' ')}`, actions }); await h.run();
-  assert.equal(h.requests.length, 13); assert.equal(h.captures, 13); assert.equal(h.created, 10);
+  assert.equal(h.requests.length, 13); assert.equal(h.captures, 12); assert.equal(h.created, 10); // First recovery is DOM-only.
   assert.equal(h.progress.at(-1).completed.length, 10);
   assert.equal(h.progress.at(-1).status, 'Model reports complete');
   assert.equal(h.requests.at(-1).history.length, 10);

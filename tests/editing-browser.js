@@ -92,6 +92,55 @@
       assert(result.verified === false && JSON.stringify(result) === '{"verified":false}', 'Verification leaked value or accepted reverted content');
     }
   });
+  await test('Append supports literal Unicode and multiline plain text in each supported editor', async () => {
+    for (const html of ['<input aria-label="Editor" value="Start">', '<textarea aria-label="Editor">Start</textarea>', '<div contenteditable aria-label="Editor">Start</div>']) {
+      const {node, snapshot, id} = setup(html);
+      const extra = node.localName === 'input' ? ' 🐱 <b>text</b>' : '\n🐱 <b>text</b>';
+      RelayPage.validate(snapshot.snapshotId, `relay.appendText("${id}", ${JSON.stringify(extra)});`);
+      RelayPage.execute(snapshot.snapshotId, 0);
+      assert(RelayPage.verifyEdit(snapshot.snapshotId, 0).verified, 'Append did not persist');
+      assert(!node.querySelector('b'), 'Append interpreted HTML');
+    }
+  });
+  await test('Numeric values enforce bounds and fractional steps without exposing contents', async () => {
+    for (const type of ['number', 'range']) {
+      const {node, snapshot, id} = setup(`<input aria-label="Editor" type="${type}" min="0" max="10" step="0.5">`);
+      assert(snapshot.snapshotText.includes('setValue') && snapshot.snapshotText.includes('min='), 'Numeric capability missing');
+      for (const value of ['11', '-1', '1.1', 'NaN', 'Infinity']) {
+        let rejected = false; try { RelayPage.validate(snapshot.snapshotId, `relay.setValue("${id}", "${value}");`); } catch { rejected = true; }
+        assert(rejected, 'Invalid number accepted');
+      }
+      RelayPage.validate(snapshot.snapshotId, `relay.setValue("${id}", "2.5");`); RelayPage.execute(snapshot.snapshotId, 0);
+      assert(node.value === '2.5' && RelayPage.verifyEdit(snapshot.snapshotId, 0).verified, 'Numeric edit unverified');
+    }
+  });
+  await test('Radio selection preserves exclusivity and verifies selection', async () => {
+    mount('<input type="radio" name="group" aria-label="Editor"><input type="radio" name="group" checked aria-label="Other">');
+    const snapshot = RelayPage.capture(), id = reference(snapshot, 'Editor');
+    RelayPage.validate(snapshot.snapshotId, `relay.choose("${id}");`); RelayPage.execute(snapshot.snapshotId, 0);
+    assert(fixture.firstElementChild.checked && !fixture.lastElementChild.checked && RelayPage.verifyEdit(snapshot.snapshotId, 0).verified, 'Radio did not select exclusively');
+  });
+  await test('Targeted panels scroll vertically and horizontally and report exhausted movement', async () => {
+    const {node, snapshot, id} = setup('<div aria-label="Editor" style="width:180px;height:70px;overflow:auto"><div style="width:700px;height:300px">Panel content</div></div>');
+    assert(id, 'Scrollable panel missing');
+    RelayPage.validate(snapshot.snapshotId, `relay.scrollIn("${id}", "right", 1500);`);
+    assert(RelayPage.execute(snapshot.snapshotId, 0).moved && node.scrollLeft > 0, 'Horizontal scroll failed');
+    const fresh = RelayPage.capture(), next = reference(fresh, 'Editor');
+    RelayPage.validate(fresh.snapshotId, `relay.scrollIn("${next}", "right", 1500);`);
+    assert(!RelayPage.execute(fresh.snapshotId, 0).moved, 'Exhausted scroll reported movement');
+  });
+  await test('Bounded waits accept state changes and stop on timeout, cancellation or replacement', async () => {
+    for (const scenario of ['enabled', 'timeout', 'cancel', 'replace']) {
+      const {node, snapshot, id} = setup('<button disabled aria-label="Editor">Proceed</button>');
+      RelayPage.validate(snapshot.snapshotId, `relay.waitFor("${id}", "enabled", 500);`);
+      const pending = RelayPage.execute(snapshot.snapshotId, 0);
+      if (scenario === 'enabled') setTimeout(() => { node.disabled = false; }, 50);
+      if (scenario === 'cancel') setTimeout(() => RelayPage.cancelWait(), 50);
+      if (scenario === 'replace') setTimeout(() => node.replaceWith(node.cloneNode(true)), 50);
+      let failed = false; try { await pending; } catch (error) { failed = true; assert(error.dispatched === true, 'Wait could replay'); }
+      assert(failed === (scenario !== 'enabled'), 'Unexpected wait outcome');
+    }
+  });
   fixture.replaceChildren();
   const passed = results.filter((result) => result.pass).length;
   document.querySelector('#summary').textContent = `${passed}/${results.length} editing checks passed`;

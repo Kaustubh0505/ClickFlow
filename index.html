@@ -8,11 +8,15 @@
   <title>ClickFlow · Browser side panel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%236e56cf'/%3E%3Cpath d='m12 10 17 12-9 1-4 8z' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
+  <script src="shared-storage.js" defer></script>
   <script src="relay-script.js" defer></script>
+  <script src="recovery-context.js" defer></script>
   <script src="screenshot.js" defer></script>
   <script src="tabs-controller.js" defer></script>
   <script src="provider-settings.js" defer></script>
-  <script src="extension-client.js" defer></script>
+  <script src="destinations.js" defer></script>
+  <script src="automatic-access.js" defer></script>
+  <script src="ui-client.js" defer></script>
   <script src="app.js" defer></script>
   <script src="dom-extractor.js" defer></script>
 </head>
@@ -85,6 +89,6 @@
     <div class="toast" id="toast" role="status" hidden></div>
   </main>
 
-  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><div class="provider-setting"><label for="model-provider">Model provider</label><select id="model-provider" aria-describedby="provider-status"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini (direct)</option><option value="groq">Groq (direct)</option></select><p id="provider-status" role="status"></p></div><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. ClickFlow doesn’t read pages or perform browser actions yet.</p></div><button class="primary-button" id="settings-done">Done</button></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><div class="provider-setting"><label for="model-provider">Model provider</label><select id="model-provider" aria-describedby="provider-status"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini (direct)</option><option value="groq">Groq (direct)</option></select><p id="provider-status" role="status"></p></div><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. ClickFlow doesn’t read pages or perform browser actions yet.</p></div><section id="automatic-access" hidden><h3>Automatic continuation</h3><p>Allow ClickFlow to read and interact with websites opened during your tasks, including viewport screenshots. Chrome will ask for access to all websites.</p><button type="button" id="enable-automatic-access">Enable automatic continuation</button><p id="automatic-access-status" role="status"></p></section><button class="primary-button" id="settings-done">Done</button></dialog>
 </body>
 </html>

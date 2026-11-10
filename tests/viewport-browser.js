@@ -72,17 +72,17 @@ document.querySelector('#run').addEventListener('click', () => {
   });
   test('Context has independent line/character limits and controls retain priority', () => {
     for (const label of ['Short', 'Long '.repeat(30)]) {
-      mount(Array.from({ length: 14 }, (_, i) => `<h2 style="font-size:10px;margin:0;height:16px">${label}${i}</h2>`).join('') + '<button>Priority action</button>');
+      mount(Array.from({ length: 30 }, (_, i) => `<h2 style="font-size:6px;margin:0;height:10px">${label}${i}</h2>`).join('') + '<button>Priority action</button>');
       const snapshot = capture(), lines = snapshot.text.split('\n').filter(line => line.startsWith('heading '));
-      has(snapshot, 'Priority action'); assert(lines.length <= 8 && lines.join('\n').length + lines.length <= 600, 'Context budget exceeded'); assert(snapshot.stats.truncated, 'Context omission not reported');
+      has(snapshot, 'Priority action'); assert(lines.length <= 20 && lines.join('\n').length + lines.length <= 2500, 'Context budget exceeded'); assert(snapshot.stats.truncated, 'Context omission not reported');
     }
   });
-  test('Long IDs are escaped and capped without changing local element identity', () => {
+  test('HTML IDs stay local without changing element identity or marking output truncated', () => {
     mount('<button>Bounded ID</button>');
     const button = fixture.firstElementChild; button.id = 'ab"\n\u2028'.repeat(100);
     const original = button.id, snapshot = capture(), line = snapshot.text.split('\n').find(line => line.includes('Bounded ID'));
-    const emitted = JSON.parse(line.match(/ id=("(?:[^"\\]|\\.)*")/)[1]);
-    assert(emitted.length <= 80 && emitted.endsWith('…'), 'ID not capped'); assert(button.id === original, 'Page ID changed');
+    assert(!line.includes(' id='), 'HTML ID transmitted'); assert(button.id === original, 'Page ID changed');
+    assert(snapshot.getControlIdentity(button).includes(JSON.stringify(original)) && !snapshot.stats.truncated, 'Local ID lost or compaction treated as truncation');
     assert(snapshot.getElement(line.match(/^\[(e\d+)\]/)[1]) === button, 'Registry identity lost');
   });
   test('Large native selections retain bounded state instead of full option lists', () => {
@@ -92,19 +92,19 @@ document.querySelector('#run').addEventListener('click', () => {
   test('Balanced defaults shrink dense snapshots and never register budget-omitted controls', () => {
     mount('<div style="display:flex;flex-wrap:wrap;width:500px">' + '<button style="padding:0;width:12px;height:12px;font:8px monospace" aria-label="X">X</button>'.repeat(160) + '</div><button style="position:fixed;top:200vh">OFFSCREEN_SECRET</button>');
     const balanced = capture(), legacyBudget = capture({ maxElements: 150, maxChars: 12000 });
-    assert(balanced.stats.includedControls === 80 && balanced.text.length <= 6000, 'Balanced defaults missing');
+    assert(balanced.stats.includedControls === 80 && balanced.text.length <= 9000, 'Context defaults missing');
     assert(legacyBudget.stats.includedControls === 150 && balanced.text.length < legacyBudget.text.length, 'Custom budget override or reduction failed');
     assert(balanced.getElement('e81') === null, 'Omitted reference registered'); lacks(balanced, 'OFFSCREEN_SECRET');
     comparison = { balanced: balanced.stats, legacyBudget: legacyBudget.stats, rawHTMLChars: fixture.outerHTML.length };
     mount('<div style="display:flex;flex-wrap:wrap">' + '<button aria-label="'.concat('N'.repeat(300), '" aria-description="', 'D'.repeat(300), '" style="width:12px;height:12px;padding:0">X</button>').repeat(100) + '</div>');
-    const long = capture(); assert(long.text.length <= 6000 && long.stats.truncated, 'Character budget failed');
+    const long = capture(); assert(long.text.length <= 9000 && long.stats.truncated, 'Character budget failed');
     lacks(long, 'N'.repeat(101)); lacks(long, 'D'.repeat(61));
     for (const id of RelayScript.references(long.text)) assert(long.getElement(id), 'Emitted unresolvable reference');
   });
   test('Runtime snapshots match extractor defaults and advertise only emitted visible links', () => {
     mount('<a href="https://visible.test/">Visible link</a><a style="position:fixed;top:200vh" href="https://offscreen.test/">Offscreen link</a>');
     const expected = capture(), actual = RelayPage.capture();
-    assert(actual.snapshotText === expected.text && actual.snapshotText.length <= 6000, 'Runtime used a different capture profile');
+    assert(actual.snapshotText === expected.text && actual.snapshotText.length <= 9000, 'Runtime used a different capture profile');
     assert(actual.navigationTargets.length === 1 && actual.navigationTargets[0].url === 'https://visible.test/', 'Hidden destinations leaked');
     mount('<div style="display:flex;flex-wrap:wrap;width:500px">' + '<button style="padding:0;width:12px;height:12px;font:8px monospace" aria-label="X">X</button>'.repeat(80) + '</div><a href="https://budget.test/">Budget omitted link</a>');
     const limited = RelayPage.capture();

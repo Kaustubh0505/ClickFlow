@@ -7,7 +7,7 @@
     { id: 'gemini', name: names.gemini, model: 'gemini-3.8-flash', configured: false },
     { id: 'groq', name: names.groq, model: 'qwen/qwen3.8-27b', configured: false },
   ];
-  function create({ storage = localStorage, fetchImpl = fetch, preview = false, isBusy = () => false, onChange = () => {} } = {}) {
+  function create({ storage = globalThis.ClickFlowStorage || localStorage, fetchImpl = fetch, preview = false, isBusy = () => false, onChange = () => {} } = {}) {
     let selected = 'openrouter', providers = defaults.map(item => ({ ...item })), error = '', loading = !preview, refreshId = 0;
     try { const saved = storage.getItem('clickflow-provider'); if (Object.hasOwn(names, saved)) selected = saved; } catch {}
     const state = () => ({ selected, providers: providers.map(item => ({ ...item })), loading, error, preview });
@@ -20,7 +20,12 @@
       onChange(state());
     }
     async function refresh() {
-      if (preview || isBusy()) return state();
+      if (storage.ready) {
+        await storage.ready;
+        const saved = storage.getItem('clickflow-provider');
+        if ((!isBusy() || loading) && Object.hasOwn(names, saved)) selected = saved;
+      }
+      if (preview || (isBusy() && !loading)) return state();
       const requestId = ++refreshId, controller = new AbortController();
       loading = true; error = ''; onChange(state());
       const timeout = setTimeout(() => controller.abort(), 5000);

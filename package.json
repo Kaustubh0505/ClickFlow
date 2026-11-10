@@ -1,12 +1,23 @@
 {
-  "name": "clickflow-browser-sidepanel",
+  "name": "clickflow",
   "version": "0.2.0",
   "private": true,
   "description": "OpenRouter browser assistant extension and compact DOM extractor",
   "scripts": {
+    "build": "node build-launcher.mjs",
+    "predev": "npm run build",
     "dev": "node --env-file-if-exists=.env server.mjs",
     "start": "node --env-file-if-exists=.env server.mjs",
     "check": "node tests/syntax-check.mjs",
     "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@rive-app/react-canvas": "^4.38.1",
+    "motion": "^14.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }
