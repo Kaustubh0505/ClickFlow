@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../background.js', import.meta.url), 'utf8');
@@ -23,6 +24,7 @@ async function setup(options = {}) {
     runtime: { id, onConnect: event(), onMessage: event(), sendMessage: async () => {} },
     action: { onClicked: event(), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
     commands: { onCommand: event() },
+    sidePanel: {onClosed:event(),onOpened:event()},
     storage: { session: { get: async () => structuredClone(session), setAccessLevel: async () => {}, set: async value => Object.assign(session, structuredClone(value)) } },
     tabs: { query: async () => [{id:11}], onUpdated: event(), onRemoved: event() },
     scripting: { executeScript: async script => { injections.push(script.target); if (script.args) surfaceUpdates.push(script.args[0]); return []; } },
@@ -32,12 +34,13 @@ async function setup(options = {}) {
     start: async args => { starts.push(args); return { runId: 'fixture-run' }; },
     confirm: key => { approvals.push(key); return true; },
   };
-  const ctx = { chrome, console, importScripts() {}, RelayExtension: {}, ClickFlowController: { create: () => controller },
+  const ctx = { chrome, crypto: webcrypto, console, importScripts() {}, RelayExtension: {}, ClickFlowController: { create: () => controller },
     RelayProviders: { create: () => ({ refresh: options.configuration || (async () => ({ providers: [] })) }) },
     ClickFlowStorage: { ready: Promise.resolve(), getItem: () => 'openrouter', subscribe() {} },
   };
   vm.createContext(ctx);
   vm.runInContext(await readFile(new URL('../launcher-attachment.js', import.meta.url), 'utf8'), ctx);
+  if (options.attachment) ctx.ClickFlowLauncherAttachment = { create: () => options.attachment };
   vm.runInContext(source, ctx);
   function connect(sender) {
     const messages = [];
@@ -52,7 +55,7 @@ async function setup(options = {}) {
     send.disconnect = () => port.onDisconnect.emit();
     return send;
   }
-  return { connect, token, starts, approvals, injections, surfaceUpdates, launcher: { tab: localTab, id, frameId: 4, documentId: 'widget-document', url: origin + '/launcher.html' } };
+  return { chrome, connect, token, starts, approvals, injections, surfaceUpdates, launcher: { tab: localTab, id, frameId: 4, documentId: 'widget-document', url: origin + '/launcher.html' } };
 }
 
 test('Removed launcher and webpage clients cannot subscribe or start tasks', async () => {
@@ -97,4 +100,44 @@ test('Last panel disconnect disables page visuals; reopening enables them',async
  const h=await setup();const panel=h.connect({id,url:origin+'/index.html'});await panel('subscribe',{windowId:2});
  assert.equal(h.surfaceUpdates.at(-1),true);await panel.disconnect();assert.equal(h.surfaceUpdates.at(-1),false);
  const reopened=h.connect({id,url:origin+'/index.html'});await reopened('subscribe',{windowId:2});assert.equal(h.surfaceUpdates.at(-1),true);
+});
+
+test('Registered bot authenticates with a private host token and receives the same task', async () => {
+  const h = await setup();
+  let receive;
+  const response = new Promise(resolve => { receive = resolve; });
+  await h.chrome.runtime.onMessage.emit({type:'clickflow:register-host'}, {id,frameId:0,documentId:'site-document',tab:{id:11,windowId:2},url:'https://example.test/'}, receive);
+  const registered = await response;
+  assert.ok(registered.token);
+  const wrong=h.connect(h.launcher);
+  assert.match((await wrong('subscribe',{token:'forged'})).error,/not authorized/);
+  const bot=h.connect(h.launcher);
+  assert.equal((await bot('subscribe',{token:registered.token})).value.tabId,11);
+  assert.equal(bot.messages.find(message=>message.type==='state').state.task.id,'shared-run');
+  assert.equal(h.starts.length,0);
+});
+
+test('Native panel close disables the cursor while the panel port stays connected',async()=>{
+ const h=await setup();
+ const panel=h.connect({id,url:origin+'/index.html'});
+ await panel('subscribe',{windowId:2});
+ assert.equal(h.surfaceUpdates.at(-1),true);
+ await h.chrome.sidePanel.onClosed.emit({windowId:2});
+ assert.equal(h.surfaceUpdates.at(-1),false);
+ await h.chrome.sidePanel.onOpened.emit({windowId:2});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.surfaceUpdates.at(-1),true);
+});
+
+test('Toolbar activation attaches the bot first without opening the panel or starting a task',async()=>{
+ let attached;
+ const attachedSignal=new Promise(resolve=>{attached=resolve;});
+ const h=await setup({attachment:{attach:async tab=>{attached(tab.id);}}});
+ let opened=0, closed=0;
+ h.chrome.sidePanel.open=async()=>{opened++;};
+ h.chrome.sidePanel.close=async()=>{closed++;};
+ await h.chrome.action.onClicked.emit({id:11,windowId:2,url:'https://example.test/'});
+ assert.equal(await attachedSignal,11);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(opened,0);assert.equal(closed,1);assert.equal(h.starts.length,0);
 });

@@ -6,7 +6,7 @@ const source=await readFile(new URL('../action-visuals.js',import.meta.url),'utf
 function setup({reduced=false,disabled=false,fail=false}={}) {
   let finish, changed, captures=0;
   const animations=[], parts={};
-  const element=()=>({style:{},isConnected:true,setAttribute(){},showPopover(){},getRootNode(){return root;},animate(frames,options){animations.push({frames,options});return {finished:new Promise(resolve=>{finish=resolve;})};}});
+  const element=()=>({style:{setProperty(name,value,priority){this[name]=value;this[name+'Priority']=priority;}},isConnected:true,setAttribute(){},showPopover(){},getRootNode(){return root;},animate(frames,options){animations.push({frames,options});return {finished:new Promise(resolve=>{finish=resolve;})};}});
   const root={querySelector(name){return parts[name] ||= element();}};
   const host=element(); host.attachShadow=()=>root;
   const document={createElement(){if(fail) throw Error('Rendering unavailable');return host;},documentElement:{append(){}},addEventListener(){}};
@@ -80,4 +80,16 @@ test('Closing the panel hides active feedback and prevents subsequent actions fr
  h.api.setActive(false);assert.equal(h.host.style.visibility,'hidden');
  await h.api.before({}, {action:'fill'});h.api.dispatched({}, {action:'scroll',direction:'right'});assert.equal(h.host.style.visibility,'hidden');
  h.api.setActive(true);await h.api.before({}, {action:'click'});assert.equal(h.host.style.visibility,'visible');h.api.cancel();
+});
+
+test('Closing the UI overrides the important reset and keeps later feedback hidden',async()=>{
+ const h=setup({reduced:true});
+ await h.api.before({}, {action:'click'});
+ assert.equal(h.host.style.visibilityPriority,'important');
+ h.api.setActive(false);
+ assert.equal(h.host.style.visibility,'hidden');
+ assert.equal(h.host.style.visibilityPriority,'important');
+ h.api.dispatched({}, {action:'click'});
+ assert.equal(h.host.style.visibility,'hidden');
+ h.api.cancel();
 });
