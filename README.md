@@ -149,3 +149,17 @@ After code changes, rebuild, reload ClickFlow at `chrome://extensions`, and refr
 Chrome internal pages, incognito tabs, closed shadow roots, and uninspected iframe contents are outside the supported execution scope. Viewport visibility and page-settling checks are DOM approximations.
 
 For more detail, see [extension setup](EXTENSION-SETUP.md) and [DOM extraction](DOM-EXTRACTOR.md).
+
+## Floating bot view
+
+Click the Chrome toolbar icon to open the pixel bot and compact task box on an authorized webpage. The panel header also offers **Switch to bot**. Chrome 142 or newer is required for automatic panel closing. Double-click the bot, press Enter or Space while it is focused, or select Expand to return to the panel. Drag the character to reposition it or use arrow keys.
+
+Both views share the same background task, progress, command history, Stop control, confirmations and destination questions. Provider settings remain in the panel. Draft composer text is held in session storage. Bot mode follows authorized task destinations and uses the existing toolbar access wait when needed. The bot and action cursor are excluded from page snapshots and screenshots.
+
+Rebuild with `npm run build`, then reload the unpacked extension from `dist/clickflow` in Chrome. Synthetic installed-browser handoff and live-provider verification must be performed after reloading this build.
+
+## Task sounds
+
+Sound effects start enabled at 20% volume. Open Settings to mute them, adjust volume, or use Test sound. Brief local synthesized tones accompany task starts, thinking, dispatched clicks, verified edits, scrolling, questions, completion reports and terminal errors. Sounds do not repeat during a model wait or when switching interfaces.
+
+The packaged offscreen audio document uses Chrome's `offscreen` permission and can be recreated after audio inactivity. Playback failures leave task execution available. Refresh the installed extension to load the new permission. For local playback and envelope checks, open `/tests/sounds.html` on the preview server. Installed-Chrome offscreen playback still requires verification after loading this build.
