@@ -1,6 +1,6 @@
 /* Runs only in the top-frame isolated world after activeTab authorization. */
 (() => {
-  if (globalThis.ClickFlowPageUI) { ClickFlowPageUI.show(); return; }
+  if (globalThis.ClickFlowLauncherHost) { ClickFlowLauncherHost.show(); return; }
   const host = document.createElement('div'), shadow = host.attachShadow({ mode: 'closed' });
   host.setAttribute('popover', 'manual');
   host.style.cssText = 'all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;overflow:visible;z-index:2147483647;width:284px;height:218px;display:block;color-scheme:light;';
@@ -21,6 +21,7 @@
     host.style.width = geometry.width + 'px'; host.style.height = geometry.height + 'px';
     host.style.left = geometry.left + 'px'; host.style.top = geometry.top + 'px';
     host.style.setProperty('visibility', hidden || dismissed ? 'hidden' : 'visible', 'important');
+    frame.contentWindow?.postMessage({ type: 'clickflow:visibility', visible: !hidden && !dismissed && host.isConnected }, new URL(chrome.runtime.getURL('/')).origin);
     frame.contentWindow?.postMessage({ type: 'clickflow:layout', geometry }, new URL(chrome.runtime.getURL('/')).origin);
   }
 
@@ -39,7 +40,7 @@
     place();
     if (hidden) restoreTimer = setTimeout(() => setHidden(false), 15000);
   }
-  globalThis.ClickFlowPageUI = Object.freeze({ owns, show, setHidden, restoreFocus,
+  globalThis.ClickFlowLauncherHost = Object.freeze({ owns, show, setHidden, restoreFocus, dismiss() { dismissed = true; place(); restoreFocus(); },
     concealed: () => !host.isConnected || getComputedStyle(host).visibility === 'hidden',
     captureWithoutUI(capture) {
       const previous = host.style.visibility;
@@ -48,6 +49,7 @@
     },
     activeElement: () => owns(document.activeElement) ? (lastFocus?.isConnected ? lastFocus : document.body) : document.activeElement,
   });
+  ClickFlowUIRegistry.register('launcher', ClickFlowLauncherHost);
   document.addEventListener('focusin', event => { if (!owns(event.target)) lastFocus = event.target; }, true);
   addEventListener('resize', place);
   visualViewport?.addEventListener('resize', place); visualViewport?.addEventListener('scroll', place);

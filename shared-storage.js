@@ -2,10 +2,11 @@
 (() => {
   if (!globalThis.chrome?.storage?.local) return;
   const values = new Map(), listeners = new Set();
-  const keys = ['clickflow-action-animations', 'clickflow-provider', 'clickflow-tab-actions-enabled', 'clickflow-websites', 'relay-ui-enter-to-send'];
+  const keys = ['clickflow-sounds', 'clickflow-sound-volume', 'clickflow-action-animations', 'clickflow-provider', 'clickflow-tab-actions-enabled', 'clickflow-websites', 'relay-ui-enter-to-send'];
   let writes = Promise.resolve();
   const ready = (async () => {
     const stored = await chrome.storage.local.get(null), migration = {};
+    Object.assign(stored, await chrome.storage.session?.get('clickflow-composer-draft') || {});
     let legacy;
     try { legacy = globalThis.localStorage; } catch { /* A blocked iframe can use extension storage directly. */ }
     if (!stored['clickflow-preferences-migrated'] && legacy) {
@@ -19,7 +20,7 @@
     for (const [key, value] of Object.entries({ ...stored, ...migration })) values.set(key, value);
   })();
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local') return;
+    if (area !== 'local' && area !== 'session') return;
     for (const [key, change] of Object.entries(changes)) {
       if (change.newValue === undefined) values.delete(key); else values.set(key, change.newValue);
     }
@@ -29,7 +30,7 @@
     getItem: key => values.get(key) ?? null,
     setItem(key, value) {
       values.set(key, String(value));
-      writes = writes.catch(() => {}).then(() => chrome.storage.local.set({ [key]: String(value) }));
+      writes = writes.catch(() => {}).then(() => (key === 'clickflow-composer-draft' ? chrome.storage.session : chrome.storage.local).set({ [key]: String(value) }));
       return writes;
     },
     flush: () => writes,

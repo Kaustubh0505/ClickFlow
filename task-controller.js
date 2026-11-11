@@ -1,11 +1,14 @@
 /* One task owner, independent of the lifetime of either user interface. */
 (() => {
-  function create({ engine, storage, configuration, publish = () => {}, onTarget = async () => {}, log = () => {}, reviewAvailable = () => true }) {
+  function create({ engine, storage, configuration, publish = () => {}, onFeedback = () => {}, onTarget = async () => {}, log = () => {}, reviewAvailable = () => true }) {
     let view = { task: null, execution: null, clarification: null }, starting = false, destination = null;
     let checkpointWrites = Promise.resolve(), heartbeat, runningId = null, cancelledStart = false;
     const requests = new Map();
     let reviewWake = null, uiRevision = 0;
-    const emit = () => publish(structuredClone(view));
+    const emit = () => {
+      publish(structuredClone(view));
+      try { onFeedback(view); } catch { /* Optional audio feedback cannot interrupt execution. */ }
+    };
     const checkpoint = (execution = view.execution) => {
       const safe = { ...execution, confirmation: null };
       // Only command history and UI status survive a worker interruption. No snapshots/images/approval material.

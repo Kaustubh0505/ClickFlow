@@ -389,8 +389,8 @@ svg {
 }
 
 .launcher { padding:0; max-width:none; }
-.mascot-row { position:absolute; width:78px; height:78px; }
-.task-card { position:absolute; width:320px; overflow:auto; scrollbar-width:thin; padding:12px; }
+.mascot-row { position:absolute; width:96px; height:96px; }
+.task-card { position:absolute; width:220px; overflow:auto; scrollbar-width:thin; padding:12px; }
 .mood-signal { right:-10px; top:0; }
 .robot-portrait { border-radius:0; overflow:visible; }
 .robot-fallback { object-fit:contain; }
@@ -419,3 +419,20 @@ svg {
 details summary { cursor:pointer; }
 .rive-face .rive-art { top:-180%; left:-200%; filter:grayscale(1); }
 .robot-portrait:has(.rive-art.loaded) .static-eyes { opacity:0; }
+
+.pixel-robot {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  /* Compensate for the asset's transparent padding inside the existing handle. */
+  transform: scale(1.28);
+  transform-origin: center;
+}.mascot-handle{width:96px;height:96px}.mascot-glow{display:none}
+
+.mascot-handle img{pointer-events:none;user-select:none;-webkit-user-drag:none}
+
+.widget-topline{justify-content:flex-end;min-height:22px}.task-card{padding:8px 10px}.floating-composer{padding-top:0}.floating-composer textarea{min-height:32px;padding:5px 0}
+
+.robot-pose { position:relative; display:block; width:96px; height:96px; pointer-events:none; }
+.robot-pose .pixel-robot,.pixel-face { position:absolute; inset:0; width:96px; height:96px; object-fit:contain; image-rendering:pixelated; transform:scale(1.28); transform-origin:center; pointer-events:none; user-select:none; -webkit-user-drag:none; }

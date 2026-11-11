@@ -5,7 +5,7 @@
   let enabled = true, host, root, pointer, last, timer, epoch = 0, concealed = false;
   const owned = new WeakSet();
   const owns = node => Boolean(node && (owned.has(node) || (root && node.getRootNode?.() === root)));
-  function hide() { clearTimeout(timer); if (host) host.style.visibility = 'hidden'; }
+  function hide() { clearTimeout(timer); if (host) host.style.setProperty('visibility', 'hidden', 'important'); }
   function cancel() { epoch++; hide(); }
   function init() {
     if (host?.isConnected) return;
@@ -30,7 +30,7 @@
   }
   function show(node) {
     init(); const r = rect(node); if (!r || concealed || !active) return null;
-    host.style.visibility = 'visible'; pointer.style.display = 'block';
+    host.style.setProperty('visibility', 'visible', 'important'); pointer.style.display = 'block';
     pointer.style.transform = `translate(${r.x}px,${r.y}px)`; return r;
   }
   async function before(node, command) {
@@ -61,7 +61,8 @@
   const setHidden = value => { concealed=Boolean(value); if (concealed) hide(); };
   globalThis.ClickFlowVisuals = Object.freeze({ before, dispatched, verified, hide, cancel, owns, setHidden, setActive, get epoch(){return epoch;} });
   // Reuse the registered UI exclusion hook for extraction, settling and approvals.
-  globalThis.ClickFlowPageUI = Object.freeze({ owns, activeElement:()=>document.activeElement, setHidden, concealed:()=>!host || host.style.visibility==='hidden', captureWithoutUI(fn){hide();return fn();} });
+  const surface = Object.freeze({ owns, activeElement:()=>document.activeElement, setHidden, concealed:()=>!host || host.style.visibility==='hidden', captureWithoutUI(fn){hide();return fn();} });
+  if (globalThis.ClickFlowUIRegistry) ClickFlowUIRegistry.register('cursor', surface); else globalThis.ClickFlowPageUI = surface;
   chrome.storage.local.get('clickflow-action-animations').then(value => { enabled=value['clickflow-action-animations']!=='false'; if (!enabled) cancel(); }).catch(()=>{});
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local' && changes['clickflow-action-animations']) {enabled=changes['clickflow-action-animations'].newValue!=='false';if(!enabled) cancel();}});
   try {

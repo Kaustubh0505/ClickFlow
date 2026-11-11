@@ -389,3 +389,70 @@ if (extension?.subscribe) {
 $('#action-animations').checked = preferenceStorage.getItem('clickflow-action-animations') !== 'false';
 $('#action-animations').addEventListener('change', event => preferenceStorage.setItem('clickflow-action-animations', String(event.target.checked)));
 globalThis.ClickFlowStorage?.ready.then(() => { $('#action-animations').checked = preferenceStorage.getItem('clickflow-action-animations') !== 'false'; });
+
+if (extension) {
+  const button = document.getElementById('switch-to-bot');
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await ClickFlowStorage.setItem('clickflow-composer-draft', document.getElementById('task-input').value);
+      await extension.switchToBot();
+    } catch (error) { notify(error.message); }
+    finally { button.disabled = false; }
+  });
+  ClickFlowStorage.ready.then(() => {
+    document.getElementById('task-input').value = ClickFlowStorage.getItem('clickflow-composer-draft') || '';
+    updateInput();
+  });
+  document.getElementById('task-input').addEventListener('input', event => ClickFlowStorage.setItem('clickflow-composer-draft', event.target.value));
+  document.getElementById('task-form').addEventListener('submit', () => ClickFlowStorage.setItem('clickflow-composer-draft', document.getElementById('task-input').value));
+}
+
+if (extension) ClickFlowStorage.subscribe(keys => {
+  if (keys.includes('clickflow-composer-draft') && document.activeElement !== document.getElementById('task-input')) {
+    document.getElementById('task-input').value = ClickFlowStorage.getItem('clickflow-composer-draft') || '';
+    updateInput();
+  }
+});
+
+let previewAudio, previewSound;
+function renderSoundSettings() {
+  const enabled = preferenceStorage.getItem('clickflow-sounds') !== 'false';
+  const saved = preferenceStorage.getItem('clickflow-sound-volume');
+  const number = saved === null ? 20 : Number(saved);
+  const volume = Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 20;
+  $('#sound-effects').checked = enabled;
+  $('#sound-volume').value = volume;
+  $('#sound-volume-value').textContent = volume + '%';
+  $('#sound-volume').disabled = !enabled;
+  $('#test-sound').disabled = !enabled || volume === 0;
+}
+$('#sound-effects').addEventListener('change', event => {
+  preferenceStorage.setItem('clickflow-sounds', String(event.target.checked));
+  previewSound?.stop(); renderSoundSettings();
+});
+$('#sound-volume').addEventListener('input', event => {
+  preferenceStorage.setItem('clickflow-sound-volume', event.target.value);
+  previewSound?.stop(); renderSoundSettings();
+});
+$('#test-sound').addEventListener('click', async () => {
+  $('#sound-test-status').textContent = '';
+  if (extension) {
+    try {
+      await ClickFlowStorage.flush();
+      const played = await extension.testSound();
+      $('#sound-test-status').textContent = played ? 'Sound played.' : 'Audio playback is unavailable.';
+    } catch { $('#sound-test-status').textContent = 'Audio playback is unavailable.'; }
+    return;
+  }
+  try {
+    previewAudio ||= new AudioContext(); previewSound ||= ClickFlowSoundSynth.create(previewAudio);
+    await previewAudio.resume(); previewSound.play('attention', Number($('#sound-volume').value) / 100);
+  } catch { $('#sound-test-status').textContent = 'Audio playback is unavailable.'; }
+});
+renderSoundSettings();
+globalThis.ClickFlowStorage?.ready.then(renderSoundSettings);
+globalThis.ClickFlowStorage?.subscribe(keys => {
+  if (keys.includes('clickflow-sounds') || keys.includes('clickflow-sound-volume')) renderSoundSettings();
+});

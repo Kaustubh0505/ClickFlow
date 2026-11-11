@@ -1,8 +1,8 @@
 /* Geometry is in viewport CSS pixels. x/y are the robot's center, independent of card size. */
 (() => {
   function layout({ x, y, width, height, cardHeight, left = 0, top = 0 }) {
-    const margin = 8, robot = Math.min(78, width - 16, height - 16);
-    const cardWidth = Math.min(320, width - margin * 2);
+    const margin = 8, robot = Math.min(96, width - 16, height - 16);
+    const cardWidth = Math.min(220, width - margin * 2);
     const cx = Math.max(left + margin + robot / 2, Math.min(x, left + width - margin - robot / 2));
     const cy = Math.max(top + margin + robot / 2, Math.min(y, top + height - margin - robot / 2));
     const below = top + height - margin - cy - robot / 2 - 8;

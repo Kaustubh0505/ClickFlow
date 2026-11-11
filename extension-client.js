@@ -97,7 +97,7 @@
           send('Reading page', 'Preparing the current page.');
           await onTarget(tab, { signal: controller.signal });
           await ensureActive();
-          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['action-visuals.js', 'dom-extractor.js', 'relay-script.js', 'page-runtime.js'] });
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page-ui.js', 'action-visuals.js', 'dom-extractor.js', 'relay-script.js', 'page-runtime.js'] });
           if (globalThis.ClickFlowController) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowPageUI?.restoreFocus?.() });
           break;
         }

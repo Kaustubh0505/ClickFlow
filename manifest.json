@@ -8,7 +8,8 @@
     "sidePanel",
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "offscreen"
   ],
   "optional_permissions": [
     "tabs"
@@ -50,5 +51,16 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:3000; img-src 'self' data: blob:"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "launcher.html"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ]
 }

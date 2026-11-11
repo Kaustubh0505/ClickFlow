@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { motion, MotionConfig, useReducedMotion } from 'motion/react';
-import { useRive, Layout, Fit, Alignment, RuntimeLoader } from '@rive-app/react-canvas';
+import { Robot } from './robot.jsx';
 import { expressionFor } from './state.mjs';
 import '../launcher-layout.js';
 import './style.css';
@@ -9,38 +9,6 @@ import './style.css';
 const preview = location.protocol !== 'chrome-extension:';
 // Only layout messages cross into the webpage. Authentication stays inside extension messaging.
 const bridge = (type, payload = {}) => { if (!preview) parent.postMessage({ type, ...payload }, '*'); };
-RuntimeLoader.setWasmUrl(new URL('assets/rive.wasm', document.baseURI).href);
-RuntimeLoader.setWasmFallbackUrl(null);
-const expressions = { idle: 0, thinking: 4, working: 0, waiting: 4, happy: 1, concerned: 2 };
-
-function Robot({ mood }) {
-  const reduced = useReducedMotion(), [failed, setFailed] = useState(false);
-  const { rive, RiveComponent } = useRive({
-    src: new URL('assets/clickflow-robot.riv', document.baseURI).href,
-    artboard: 'Artboard', stateMachine: 'State Machine 1', autoplay: !reduced,
-    layout: new Layout({ fit: Fit.Contain, alignment: Alignment.Center }),
-    onLoadError: () => setFailed(true),
-  });
-  useEffect(() => {
-    if (!rive) return;
-    const inputs = rive.stateMachineInputs('State Machine 1') || [];
-    const expression = inputs.find(input => input.name === 'Expressions');
-    const tracking = inputs.find(input => input.name === 'IsTracking');
-    if (tracking) tracking.value = false;
-    if (expression) expression.value = expressions[mood];
-    const visibility = () => {
-      if (document.hidden || reduced) { rive.pause(); rive.drawFrame(); }
-      else rive.play('State Machine 1');
-    };
-    visibility();
-    document.addEventListener('visibilitychange', visibility);
-    return () => document.removeEventListener('visibilitychange', visibility);
-  }, [rive, mood, reduced]);
-  return <div className={`robot-portrait mood-${mood}`} aria-hidden="true">
-    <img className="robot-fallback" src="assets/robot-3d.png" alt="" /><span className={"static-eyes " + mood}>● ●</span>
-    {!failed && <div className="rive-face"><div className={`rive-art ${rive ? 'loaded' : ''}`}><RiveComponent /></div></div>}
-  </div>;
-}
 function Glyph({ type }) {
   const paths = { expand: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 16l8-8M8 8h8v8', send: 'M12 19V5m-5 5 5-5 5 5', close: 'm6 6 12 12M6 18 18 6', stop: 'M6 6h12v12H6z', settings: 'M12 8v8m-4-4h8M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0' };
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[type]} /></svg>;
@@ -83,7 +51,7 @@ function FloatingReview({ shared, onError, onPreview }) {
 }
 function Launcher() {
   const [shared, setShared] = useState({}), [config, setConfig] = useState(null);
-  const [task, setTask] = useState(''), [error, setError] = useState(''), [starting, setStarting] = useState(false);
+  const [task, setTask] = useState(globalThis.ClickFlowStorage?.getItem('clickflow-composer-draft') || ''), [error, setError] = useState(''), [starting, setStarting] = useState(false);
   const [visible, setVisible] = useState(true), [dragging, setDragging] = useState(false), [previewPanel, setPreviewPanel] = useState(false), [celebrated, setCelebrated] = useState(false);
   const card = useRef(null);
   const [geometry, setGeometry] = useState(null);
@@ -96,10 +64,10 @@ function Launcher() {
   const provider = config?.providers?.find(item => item.id === providerId);
   const ready = preview || Boolean(provider?.configured && !config?.error);
   const phase = execution?.status || 'Ready';
-  useEffect(() => { setCelebrated(false); if (stateMood === 'happy') { const timer = setTimeout(() => setCelebrated(true), 2400); return () => clearTimeout(timer); } }, [stateMood]);
+  useEffect(() => { setCelebrated(false); if (stateMood === 'happy') { const timer = setTimeout(() => setCelebrated(true), 2000); return () => clearTimeout(timer); } }, [stateMood]);
   useEffect(() => {
     if (preview) return;
-    return RelayExtension.subscribe((value, settings) => { setShared(value); setConfig(settings); });
+    return RelayExtension.subscribe((value, settings) => { setShared(value); setConfig(settings); setTask(globalThis.ClickFlowStorage?.getItem('clickflow-composer-draft') || ''); });
   }, []);
   useEffect(() => {
     bridge('busy', { value: busy });
@@ -132,27 +100,32 @@ function Launcher() {
     RelayExtension.openPanel().catch(failure => setError(failure.message));
   }
   function pointerDown(event) {
-    if (event.button !== 0 || !event.nativeEvent.isTrusted) return;
-    drag.current = { x: event.screenX, y: event.screenY, moved: false };
-    if (preview) { event.currentTarget.setPointerCapture(event.pointerId); drag.current.anchor = { ...anchor.current }; } else {
-      event.currentTarget.setPointerCapture(event.pointerId);
-      bridge('drag-start', { x: event.screenX, y: event.screenY });
-    }
+    if (event.button !== 0 || !event.isPrimary || !event.nativeEvent.isTrusted || drag.current) return;
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointerId: event.pointerId, x: event.screenX, y: event.screenY, moved: false, anchor: { ...anchor.current } };
+    if (!preview) bridge('drag-start', { x: event.screenX, y: event.screenY });
   }
   function pointerMove(event) {
-    const start = drag.current; if (!start) return;
-    if (!start.moved && Math.hypot(event.screenX - start.x, event.screenY - start.y) > 6) { start.moved = true; setDragging(true); }
-    if (start.moved) {
-      if (preview) {
-        anchor.current = { x: start.anchor.x + event.screenX - start.x, y: start.anchor.y + event.screenY - start.y };
-        const next = ClickFlowLayout.layout({ ...anchor.current, width: innerWidth, height: innerHeight, cardHeight });
-        anchor.current = { x: next.x, y: next.y }; setGeometry(next);
-      } else bridge('drag-move', { x: event.screenX, y: event.screenY });
+    const start = drag.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    if (!start.moved && Math.hypot(event.screenX - start.x, event.screenY - start.y) >= 6) {
+      start.moved = true; setDragging(true);
     }
+    if (!start.moved) return;
+    if (preview) {
+      const next = ClickFlowLayout.layout({ x: start.anchor.x + event.screenX - start.x,
+        y: start.anchor.y + event.screenY - start.y, width: innerWidth, height: innerHeight, cardHeight });
+      anchor.current = { x: next.x, y: next.y }; setGeometry(next);
+    } else bridge('drag-move', { x: event.screenX, y: event.screenY });
   }
-  function pointerUp() {
-    if (drag.current?.moved) lastDrag.current = Date.now();
-    drag.current = null; setDragging(false); bridge('drag-end');
+  function pointerUp(event) {
+    const start = drag.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    if (start.moved) lastDrag.current = Date.now();
+    drag.current = null; setDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    bridge('drag-end');
   }
   async function submit(event) {
     event.preventDefault();
@@ -164,7 +137,7 @@ function Launcher() {
       } else {
         await RelayExtension.start(task);
       }
-      setTask('');
+      setTask(''); globalThis.ClickFlowStorage?.setItem('clickflow-composer-draft', '');
     } catch (failure) { setError(failure.message); }
     finally { setStarting(false); }
   }
@@ -182,9 +155,9 @@ function Launcher() {
       <div className="mascot-row" style={geometry ? { left: geometry.robotLeft, top: geometry.robotTop } : undefined}>
         <span className="mascot-glow" />
         <motion.button type="button" className="mascot-handle" aria-label="Open ClickFlow side panel. Drag to move; use arrow keys to reposition."
-          title="Drag to move · Double-click to open panel" animate={{ scale: dragging && !reduced ? 1.06 : 1, rotate: dragging && !reduced ? -4 : 0 }}
+          title="Drag to move · Double-click to open panel" animate={{ scale: 1, rotate: 0 }}
           transition={{ type: 'spring', stiffness: 380, damping: 26 }}
-          onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}
+          onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onLostPointerCapture={pointerUp} onDragStart={event => event.preventDefault()}
           onDoubleClick={event => { if (Date.now() - lastDrag.current > 450) openPanel(event); }}
           onKeyDown={event => {
             if (['Enter', ' '].includes(event.key)) { event.preventDefault(); openPanel(event); }
@@ -197,25 +170,25 @@ function Launcher() {
               }
               else bridge('move-key', { direction });
             }
-          }}><Robot mood={mood} /></motion.button>
-        {mood !== 'idle' && <span className={`mood-signal ${mood}`} aria-hidden="true">{{ thinking: '···', working: '↗', waiting: '?', happy: '✓', concerned: '!' }[mood]}</span>}
+          }}><Robot mood={mood} dragging={dragging} /></motion.button>
+
       </div>
       <motion.div ref={card} className="task-card" initial={false}
         style={geometry ? { left: geometry.cardLeft, top: geometry.cardTop, width: geometry.cardWidth, maxHeight: geometry.cardHeight } : undefined}
         transition={{ duration: reduced ? 0 : 0.16 }}>
-        <div className="widget-topline"><span className="widget-wordmark">clickflow<span>.</span></span><span className="widget-provider">{preview ? 'PREVIEW' : provider?.name?.replace(' (direct)', '') || 'Connecting'}</span>
+        <div className="widget-topline">
           <button type="button" className="small-button" onClick={openPanel} aria-label="Open side panel and settings" title="Open side panel"><Glyph type="expand" /></button>
-          {!busy && !starting ? <button type="button" className="small-button" onClick={() => { if (preview) setVisible(false); else bridge('hide'); }} aria-label="Hide ClickFlow"><Glyph type="close" /></button> : null}
+          {!busy && !starting ? <button type="button" className="small-button" onClick={() => { if (preview) setVisible(false); else RelayExtension.hideBot(); }} aria-label="Hide ClickFlow"><Glyph type="close" /></button> : null}
         </div>
         <form onSubmit={submit} className="floating-composer">
           <label className="sr-only" htmlFor="floating-task">Describe your browser task</label>
-          <textarea id="floating-task" rows="1" maxLength={2000} placeholder="Ask ClickFlow to do something…" value={task} disabled={busy || starting}
-            onChange={event => setTask(event.target.value)} onKeyDown={event => {
+          <textarea id="floating-task" rows="1" maxLength={2000} placeholder="Ask ClickFlow…" value={task} disabled={busy || starting}
+            onChange={event => { setTask(event.target.value); globalThis.ClickFlowStorage?.setItem('clickflow-composer-draft', event.target.value); }} onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && globalThis.ClickFlowStorage?.getItem('relay-ui-enter-to-send') !== 'false') { event.preventDefault(); event.currentTarget.form.requestSubmit(); }
             }} />
           {busy ? <button type="button" className="send-widget stop-widget" onClick={stop} aria-label="Stop task" title="Stop task"><Glyph type="stop" /></button> : <button className="send-widget" type="submit" disabled={!task.trim() || !ready || starting} aria-label="Run task"><Glyph type="send" /></button>}
         </form>
-        <div className="widget-status" role="status" aria-live="polite"><span className={`activity-dot ${busy ? 'active' : ''}`} /><span>{execution?.step ? `Step ${execution.step} · ` : ''}{phase}</span></div>
+        {execution?.status && <div className="widget-status" role="status" aria-live="polite"><span className={`activity-dot ${busy ? 'active' : ''}`} /><span>{execution?.step ? `Step ${execution.step} · ` : ''}{phase}</span></div>}
         {detail ? <p className={`widget-detail ${error || mood === 'concerned' ? 'error' : ''}`}>{detail}</p> : null}
         <FloatingReview key={execution?.confirmation?.id || shared.clarification?.id || 'none'} shared={shared}
           onError={setError} onPreview={setShared} />

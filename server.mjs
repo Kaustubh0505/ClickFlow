@@ -24,6 +24,7 @@ for (const file of ['tests/editing.html', 'tests/editing-browser.js', 'tests/com
 for (const file of ['tests/recovery-demo.html', 'tests/recovery-demo.js']) files.set(`/${file}`, file);
 for (const file of ['tests/root-overflow.html', 'tests/root-overflow.js']) files.set(`/${file}`, file);
 for (const file of ['screenshot.js', 'tests/screenshot.html', 'tests/screenshot-browser.js', 'tests/loop.html', 'tests/loop-browser.js']) files.set(`/${file}`, file);
+for (const file of ['sound-synth.js', 'tests/sounds.html', 'tests/sounds-preview.js', 'launcher.html', 'launcher-preview.js', 'tests/launcher-rendering.html', 'tests/launcher-rendering.js', 'build/launcher.js', 'build/launcher.css', 'assets/pixel-bot.png', 'assets/icon-128.png', ...['idle', 'blink', 'reading-left', 'reading-right', 'deciding', 'working', 'waiting', 'happy', 'concerned'].map(name => `assets/faces/${name}.svg`)]) files.set('/' + file, file);
 const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 Object.assign(types, { wasm: 'application/wasm', riv: 'application/octet-stream', svg: 'image/svg+xml', png: 'image/png', md: 'text/plain; charset=utf-8' });
 export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || defaultModels.openrouter, geminiApiKey = process.env.GEMINI_API_KEY, geminiModel = process.env.GEMINI_MODEL || defaultModels.gemini, extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {

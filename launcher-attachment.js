@@ -27,7 +27,7 @@
       if (!pending.has(key)) {
         const operation = (async () => {
           try {
-            await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [probe.documentId] }, files: ['launcher-layout.js', 'launcher-host.js'] });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [probe.documentId] }, files: ['page-ui.js', 'launcher-layout.js', 'launcher-host.js'] });
           } catch (error) {
             throw failure(changed(error) ? 'DOCUMENT_CHANGED' : denied(error) ? 'PAGE_ACCESS_REQUIRED' : 'LAUNCHER_INJECTION_FAILED', 'Launcher injection failed. ' + error.message);
           }

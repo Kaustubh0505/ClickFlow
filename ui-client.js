@@ -1,7 +1,7 @@
 (() => {
   if (!globalThis.chrome?.runtime?.id || location.protocol !== 'chrome-extension:') return;
   const listeners = new Set(), pending = new Map();
-  let port, state = { task: null, execution: null }, config, closed = false, connection, authorizedWindowId;
+  let port, state = { task: null, execution: null }, config, closed = false, connection, authorizedWindowId, authorizedTabId;
   function request(type, fields = {}) {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
@@ -35,7 +35,9 @@
       }
     });
     const windowId = (await chrome.windows.getCurrent()).id;
-    authorizedWindowId = (await request('subscribe', { windowId })).windowId;
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    const subscription = await request('subscribe', { windowId, token });
+    authorizedWindowId = subscription.windowId; authorizedTabId = subscription.tabId;
   }
   function ensureConnection() {
     if (!connection) connection = connect().catch(error => { connection = null; throw error; });
@@ -54,7 +56,7 @@
   }
   async function start(task) {
     await ensureConnection(); await ClickFlowStorage.flush();
-    const tab = await activeTab();
+    const tab = authorizedTabId ? { id: authorizedTabId } : await activeTab();
     return request('start', { task, requestId: crypto.randomUUID(), tabId: tab?.id });
   }
   async function run(task, onProgress = () => {}) {
@@ -72,6 +74,8 @@
   const quiet = (type, value) => send(type, value).catch(error => console.error(error.message));
   globalThis.RelayExtension = Object.freeze({ ready, start, run, activeTab,
     subscribe(fn) { listeners.add(fn); fn(state, config); return () => listeners.delete(fn); },
+    testSound: () => send('test-sound'),
+    switchToBot: () => send('bot-mode'), hideBot: () => quiet('hide-bot'),
     stop: () => quiet('stop'), confirm: reviewId => send('confirm', { reviewId }), reject: reviewId => send('reject', { reviewId }),
     answerDestination: (questionId, url, remember = false) => send('answer-destination', { questionId, url, remember }),
     refreshConfig: () => quiet('refresh-config'),
