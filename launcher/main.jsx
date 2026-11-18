@@ -209,7 +209,11 @@ function Launcher() {
         <FloatingReview key={execution?.confirmation?.id || shared.clarification?.id || 'none'} shared={shared}
           onError={setError} onPreview={setShared} />
         {execution?.completed?.length ? <details className="command-history"><summary>Command history ({execution.completed.length})</summary><ol>{execution.completed.map((item, index) => <li key={index}><code>{item.command}</code><p>{item.outcome}{item.editVerified ? ' · text verified' : ''}</p></li>)}</ol></details> : null}
-        {!ready && config ? <button type="button" className="review-button" onClick={openPanel}>Open settings <span>↗</span></button> : null}
+        {!ready && config ? <button type="button" className="review-button" onClick={event => {
+          if (!preview && globalThis.ClickFlowCloud && event.nativeEvent.isTrusted) {
+            RelayExtension.openKeySettings().catch(failure => setError(failure.message));
+          } else openPanel(event);
+        }}>{globalThis.ClickFlowCloud ? 'Add API key' : 'Open settings'} <span>↗</span></button> : null}
       </motion.div>
     </motion.section> : null}
     {previewPanel && <motion.aside className="preview-panel" aria-label="Side panel preview"

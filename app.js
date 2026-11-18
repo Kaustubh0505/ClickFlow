@@ -14,12 +14,17 @@ function renderProviderSettings() {
   const state = providerSettings.state(), selected = providerSettings.selection();
   $('#model-provider').value = state.selected;
   $('#model-provider').disabled = Boolean(extension?.busy);
+  const cloud = globalThis.ClickFlowCloud;
+  $('#cloud-key-settings').hidden = !cloud;
+  $('#connect-provider').hidden = !cloud || selected.configured || Boolean(extension?.busy);
+  $('label[for="cloud-key"]').textContent = selected.name + ' API key';
+  for (const id of ['cloud-key', 'save-cloud-key', 'forget-cloud-key']) $('#' + id).disabled = Boolean(extension?.busy);
   const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
-  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking the local server…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
+  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
   if (extension) {
     $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
     $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
-    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. API keys stay in the local server. One action runs per step, up to ten commands. Provider quotas apply.`;
+    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to ten commands. Provider quotas apply.`;
     $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
   }
   updateInput();
@@ -249,7 +254,7 @@ $('#task-input').addEventListener('keydown', (event) => {
 $('#task-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const prompt = $('#task-input').value.trim(); if (!prompt || extension?.busy) return;
-  if (extension && !providerSettings.ready) { notify('Open Settings to configure the selected provider or check the local server.'); return; }
+  if (extension && !providerSettings.ready) { notify('Open Settings to configure the selected provider or check your connection.'); return; }
   const provider = providerSettings.selection().id;
   currentTask = { id: crypto.randomUUID(), prompt, context: contextEnabled, createdAt: Date.now() };
   if (extension) execution = { status: 'Reading page', detail: '', completed: [] };
@@ -281,9 +286,30 @@ $('#enter-to-send').addEventListener('change', (event) => {
   preferences.enterToSend = event.target.checked;
   try { preferenceStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
 });
+for (const action of ['save', 'forget']) {
+  $('#' + action + '-cloud-key').addEventListener('click', async () => {
+    if (!globalThis.ClickFlowCloud || extension?.busy) return;
+    const input = $('#cloud-key');
+    const key = action === 'save' ? input.value.trim() : '';
+    if (action === 'save' && !key) return notify('Enter your provider key.');
+    try {
+      await ClickFlowCloud.save(providerSettings.selection().id, key);
+      input.value = '';
+      await providerSettings.refresh();
+      extension?.refreshConfig();
+    } catch (error) { notify(error.message); }
+  });
+}
+$('#settings-dialog').addEventListener('close', () => { $('#cloud-key').value = ''; });
+$('#model-provider').addEventListener('change', () => { $('#cloud-key').value = ''; });
 $('#model-provider').addEventListener('change', (event) => {
   try { providerSettings.select(event.target.value); } catch (error) { notify(error.message); renderProviderSettings(); }
 });
+function openKeySettings() {
+  if (!$('#settings-dialog').open) $('#settings-open').click();
+  $('#cloud-key').focus();
+}
+$('#connect-provider').addEventListener('click', openKeySettings);
 $('#settings-open').addEventListener('click', () => {
   let websites = $('#saved-websites');
   if (!websites) { websites = document.createElement('section'); websites.id = 'saved-websites'; $('#settings-done').before(websites); }
@@ -478,3 +504,20 @@ globalThis.ClickFlowStorage?.ready.then(renderSoundSettings);
 globalThis.ClickFlowStorage?.subscribe(keys => {
   if (keys.includes('clickflow-sounds') || keys.includes('clickflow-sound-volume')) renderSoundSettings();
 });
+
+// A launcher requests Settings by window so an already-open panel and a freshly
+// mounted one can both land on the key field after Chrome opens the panel.
+if (extension && globalThis.ClickFlowCloud) {
+  chrome.windows.getCurrent().then(async ({ id }) => {
+    const slot = 'clickflow-open-key-settings-' + id;
+    const consume = async stamp => {
+      if (!stamp) return;
+      await chrome.storage.session.remove(slot);
+      if (Date.now() - stamp < 15000) openKeySettings();
+    };
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'session' && changes[slot]?.newValue) consume(changes[slot].newValue);
+    });
+    await consume((await chrome.storage.session.get(slot))[slot]);
+  });
+}

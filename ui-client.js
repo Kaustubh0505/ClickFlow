@@ -79,6 +79,13 @@
     stop: () => quiet('stop'), confirm: reviewId => send('confirm', { reviewId }), reject: reviewId => send('reject', { reviewId }),
     answerDestination: (questionId, url, remember = false) => send('answer-destination', { questionId, url, remember }),
     refreshConfig: () => quiet('refresh-config'),
+    openKeySettings: async () => {
+      if (!Number.isInteger(authorizedWindowId)) throw new Error('ClickFlow is connecting. Try again in a moment.');
+      const slot = 'clickflow-open-key-settings-' + authorizedWindowId;
+      // Call Chrome synchronously while the click still carries user activation.
+      const opened = chrome.sidePanel.open({ windowId: authorizedWindowId });
+      await Promise.all([opened, chrome.storage.session.set({ [slot]: Date.now() })]);
+    },
     openPanel: () => chrome.sidePanel.open({ windowId: authorizedWindowId }),
     get busy() { return Boolean(state.execution?.running); },
   });
