@@ -142,8 +142,9 @@ test('Configuration API restricts origins/methods, never returns credentials and
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-async function settings(options = {}) {
+async function settings(options = {}, globals = {}) {
   const sandbox = { AbortController, setTimeout: (fn, ms) => setTimeout(fn, ms === 5000 ? 5 : ms), clearTimeout, localStorage: { getItem: () => null, setItem() {} }, fetch: async () => ({ ok: true, json: async () => metadata }) };
+  Object.assign(sandbox, globals);
   vm.createContext(sandbox); vm.runInContext(await readFile(new URL('../provider-settings.js', import.meta.url), 'utf8'), sandbox);
   return sandbox.RelayProviders.create(options);
 }
@@ -166,6 +167,15 @@ test('Missing keys/backend errors prevent readiness and refreshing Settings rest
   const broken = await settings({ fetchImpl: async () => { throw Error('Offline'); } }); await broken.refresh(); assert.equal(broken.ready, false); assert.match(broken.state().error, /port 3000/);
   const preview = await settings({ preview: true, fetchImpl: async () => { throw Error('Must not call'); } }); await preview.refresh(); assert.equal(preview.ready, true);
   const malformed = await settings({ fetchImpl: async () => ({ ok: true, json: async () => ({ providers: [{ apiKey: 'must-not-render' }] }) }) }); await malformed.refresh(); assert.equal(malformed.ready, false); assert.ok(!JSON.stringify(malformed.state()).includes('must-not-render'));
+});
+test('Hosted settings identify the installation on forbidden and network failures', async () => {
+  const globals = { ClickFlowCloud: { base: 'https://fixture.workers.dev' }, chrome: { runtime: { id: 'a'.repeat(32) } } };
+  for (const fetchImpl of [async () => new Response(null, { status: 403 }), async () => { throw TypeError('Failed to fetch'); }]) {
+    const manager = await settings({ fetchImpl }, globals);
+    await manager.refresh();
+    assert.equal(manager.ready, false);
+    assert.match(manager.state().error, /RELAY_EXTENSION_ID.*a{32}/);
+  }
 });
 test('Provider metadata timeout blocks readiness, and stale refreshes cannot overwrite newer status', async () => {
   const timed = await settings({ fetchImpl: async (_url, { method, signal }) => {

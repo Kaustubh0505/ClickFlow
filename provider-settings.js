@@ -1,4 +1,4 @@
-/* Provider preferences and non-secret server metadata. No API keys enter the panel. */
+/* Provider preferences and non-secret server metadata. */
 (() => {
   'use strict';
   const names = { openrouter: 'OpenRouter', gemini: 'Google Gemini (direct)' };
@@ -31,14 +31,30 @@
       const requestId = ++refreshId, controller = new AbortController();
       loading = true; error = ''; onChange(state());
       const timeout = setTimeout(() => controller.abort(), 5000);
+      const cloud = globalThis.ClickFlowCloud;
+      const base = cloud?.base || 'http://127.0.0.1:3000';
+      const extensionId = globalThis.chrome?.runtime?.id;
+      const checkId = `Check that RELAY_EXTENSION_ID on the Worker matches this extension (${extensionId}).`;
+      let receivedResponse = false;
       try {
-        const response = await fetchImpl('http://127.0.0.1:3000/api/llm/config', { method: 'POST', signal: controller.signal, cache: 'no-store' });
+        const response = await fetchImpl(base + '/api/llm/config', { method: 'POST', signal: controller.signal, cache: 'no-store' });
+        receivedResponse = true;
+        if (cloud && response.status === 403) throw new Error(`The ClickFlow Worker denied access. ${checkId}`);
+        if (!response.ok && !response.headers?.get('Content-Type')?.includes('application/json')) throw new Error(`Provider settings returned HTTP ${response.status}.`);
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || 'Unable to read provider configuration.');
         if (!Array.isArray(body.providers) || body.providers.length !== defaults.length || body.providers.some(item => !item || Object.keys(item).sort().join(',') !== 'configured,id,model,name' || !Object.hasOwn(names, item.id) || typeof item.model !== 'string' || !item.model || item.model.length > 200 || typeof item.configured !== 'boolean') || new Set(body.providers.map(item => item.id)).size !== defaults.length) throw new Error('Invalid provider configuration returned by the server.');
+        if (globalThis.ClickFlowCloud) {
+          await Promise.all(body.providers.map(async item => { item.configured = await ClickFlowCloud.hasKey(item.id); }));
+        }
         if (requestId === refreshId) providers = body.providers.map(item => ({ ...item, name: names[item.id] }));
       } catch (failure) {
-        if (requestId === refreshId) error = controller.signal.aborted ? 'ClickFlow server did not respond within 5 seconds. Reopen Settings to retry.' : `Cannot load provider settings. Check the server on port 3000 and reopen Settings. ${failure.message}`;
+        if (requestId === refreshId) {
+          if (controller.signal.aborted) error = `Provider settings at ${base} did not respond within 5 seconds.`;
+          else if (receivedResponse) error = failure.message;
+          else if (cloud) error = `Could not reach ${base}. Check your connection and Chrome’s site access for the Worker. ${checkId}`;
+          else error = 'Could not reach the local ClickFlow server. Start it on port 3000, then reopen Settings.';
+        }
       } finally { clearTimeout(timeout); if (requestId === refreshId) { loading = false; onChange(state()); } }
       return state();
     }
