@@ -32,7 +32,7 @@ Supported behavior depends on the controls the website exposes. ClickFlow uses s
 - Node.js 22.9 or newer and npm.
 - An API key for Google Gemini or OpenRouter, with access to a suitable model supporting text and images.
 
-The extension uses a local backend at **http://127.0.0.1:3000**. Keep that backend running while using ClickFlow. Opening the localhost UI alone provides a preview; browser actions require the installed extension.
+The default extension connects to the ClickFlow Cloudflare Worker. Open **Settings**, choose your provider, paste its API key and select **Save for this session**. Developers can also build a local-server edition. Opening the localhost UI alone provides a preview; browser actions require the installed extension.
 
 ## Getting started
 
@@ -55,7 +55,13 @@ The build creates the unpacked extension in `dist/clickflow`. This folder exclud
 4. Copy the **ID** displayed on ClickFlow’s extension card.
 5. Pin ClickFlow from Chrome’s Extensions menu for easy access.
 
-### 3. Configure the backend
+### 3. Configure a provider
+
+For the default build, paste your key under **Settings → Model provider** and select **Save for this session**. You can now use ClickFlow on an authorized webpage. The Worker must allow the ID shown in Chrome.
+
+#### Optional local-server setup
+
+Run `npm run build:local` and load `dist/clickflow-local` to use backend-managed keys. Use that extension’s ID for the steps below.
 
 Copy `.env.example` to `.env` if you do not already have an environment file:
 
@@ -81,7 +87,7 @@ Only the selected provider’s key is required. The model IDs above match the co
 
 API keys stay in the backend environment. `.env` is ignored by Git. The variable name `RELAY_EXTENSION_ID` is retained from the project’s earlier name.
 
-### 4. Start the server
+### 4. Start the server for local development or the demo
 
 ```sh
 npm start
@@ -163,3 +169,16 @@ Rebuild with `npm run build`, then reload the unpacked extension from `dist/clic
 Sound effects start enabled at 20% volume. Open Settings to mute them, adjust volume, or use Test sound. Brief local synthesized tones accompany task starts, thinking, dispatched clicks, verified edits, scrolling, questions, completion reports and terminal errors. Sounds do not repeat during a model wait or when switching interfaces.
 
 The packaged offscreen audio document uses Chrome's `offscreen` permission and can be recreated after audio inactivity. Playback failures leave task execution available. Refresh the installed extension to load the new permission. For local playback and envelope checks, open `/tests/sounds.html` on the preview server. Installed-Chrome offscreen playback still requires verification after loading this build.
+
+## Cloudflare Worker distribution
+
+The hosted build lets users install ClickFlow, select a provider in Settings, and save their own key for the browser session. The extension sends that key to your Worker with each model request. The Worker forwards the task and page context to the selected provider. Provider quotas and billing apply to the user's account. The Worker uses no database. Keep request-header and body logging disabled.
+
+From the repository root, maintainers can package the Worker with `npx wrangler deploy --config cloudflare/wrangler.jsonc --dry-run`. To publish, use the actual ID of the extension that users will install:
+
+```sh
+npx wrangler deploy --config cloudflare/wrangler.jsonc --var RELAY_EXTENSION_ID:YOUR_EXTENSION_ID
+CLICKFLOW_WORKER_URL=https://clickflow-api.YOUR-SUBDOMAIN.workers.dev npm run build
+```
+
+Distribute the contents of `dist/clickflow`. Use a stable extension ID for distribution. An unpacked development copy can have a different ID. The Worker checks the Origin header for browser clients and rate-limits inference requests. The origin check alone does not authenticate callers outside a browser. Override OPENROUTER_MODEL or GEMINI_MODEL on the Worker to change its defaults. A plain `npm run build` uses the project’s configured Worker. Use `npm run build:local` for the local server.

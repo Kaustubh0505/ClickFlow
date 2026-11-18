@@ -20,7 +20,11 @@ In the project folder, run `npm ci` followed by `npm run build`. The build packa
 
 The Codex in-app browser is useful for the local fixtures, but the unpacked extension must be loaded in Google Chrome.
 
-## 2. Configure the local server
+Open **Settings**, choose a provider, paste its API key under the selector and select **Save for this session**. The default build connects to the ClickFlow Worker.
+
+## 2. Configure the optional local server
+
+For the local-server workflow below, run `npm run build:local` and load `dist/clickflow-local` in Chrome.
 
 
 For direct Gemini, add these variables to your existing `.env`, preserving your OpenRouter key and extension ID:
