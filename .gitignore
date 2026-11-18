@@ -8,3 +8,6 @@ build/
 qa/*.png
 qa/*.jpg
 qa/*.json
+
+.wrangler/
+.dev.vars*
