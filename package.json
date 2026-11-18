@@ -5,7 +5,8 @@
   "description": "OpenRouter browser assistant extension and compact DOM extractor",
   "scripts": {
     "build": "node build-launcher.mjs",
-    "predev": "npm run build",
+    "build:local": "node build-launcher.mjs --local",
+    "predev": "npm run build:local",
     "dev": "node --env-file-if-exists=.env server.mjs",
     "start": "node --env-file-if-exists=.env server.mjs",
     "check": "node tests/syntax-check.mjs",

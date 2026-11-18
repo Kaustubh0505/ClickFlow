@@ -18,7 +18,7 @@
     "<all_urls>"
   ],
   "host_permissions": [
-    "http://127.0.0.1:3000/*"
+    "https://clickflow-api.kaustubhhiwanj182.workers.dev/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -50,7 +50,7 @@
     "default_path": "index.html"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:3000; img-src 'self' data: blob:"
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' https://clickflow-api.kaustubhhiwanj182.workers.dev; img-src 'self' data: blob:"
   },
   "web_accessible_resources": [
     {
