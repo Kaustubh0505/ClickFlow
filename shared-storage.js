@@ -22,6 +22,7 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' && area !== 'session') return;
     for (const [key, change] of Object.entries(changes)) {
+      if (key.startsWith('clickflow-private-key-')) continue;
       if (change.newValue === undefined) values.delete(key); else values.set(key, change.newValue);
     }
     for (const listener of listeners) listener(Object.keys(changes));

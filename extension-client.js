@@ -226,13 +226,13 @@
           await invoke('logRequest', [diagnostics, step]);
           // Compare against the last context actually sent, not a discarded capture.
           previousObservation = currentObservation;
-          response = await fetch('http://127.0.0.1:3000/api/llm/script', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/vnd.clickflow.worker+json' },
+          response = await fetch((globalThis.ClickFlowCloud?.base || 'http://127.0.0.1:3000') + '/api/llm/script', { method: 'POST', redirect: 'error', headers: { ...(await globalThis.ClickFlowCloud?.headers(provider)), 'Content-Type': 'application/json', Accept: 'application/vnd.clickflow.worker+json' },
             body: JSON.stringify(payload), signal: requestController.signal });
           body = await response.json();
         } catch (error) {
           if (controller.signal.aborted) throw new Error(stopReason);
           if (error.code === 'DOCUMENT_CHANGED') throw error;
-          throw new Error(requestController.signal.aborted ? `${providerName} request timed out.` : 'Cannot read the ClickFlow server response. Check the server on port 3000.');
+          throw new Error(requestController.signal.aborted ? `${providerName} request timed out.` : 'Cannot read the ClickFlow server response. Check the connection and provider settings.');
         } finally { screenshot = undefined; clearTimeout(timeout); controller.signal.removeEventListener('abort', abortRequest); }
         await ensureActive();
         contextChange = undefined;

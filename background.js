@@ -1,4 +1,4 @@
-importScripts('shared-storage.js', 'automatic-access.js', 'relay-script.js', 'recovery-context.js', 'screenshot.js', 'provider-settings.js', 'destinations.js', 'tabs-controller.js', 'extension-client.js', 'task-controller.js', 'launcher-attachment.js', 'sound-events.js', 'sound-controller.js');
+importScripts('cloud-client.js', 'shared-storage.js', 'automatic-access.js', 'relay-script.js', 'recovery-context.js', 'screenshot.js', 'provider-settings.js', 'destinations.js', 'tabs-controller.js', 'extension-client.js', 'task-controller.js', 'launcher-attachment.js', 'sound-events.js', 'sound-controller.js');
 
 const ports = new Map(), accessListeners = new Set(), visualTabs = new Map();
 globalThis.ClickFlowAccess = { addListener: fn => accessListeners.add(fn), removeListener: fn => accessListeners.delete(fn) };

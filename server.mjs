@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { APIError, defaultModels, generateScript, providerConfiguration } from './llm.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js', 'relay-script.js', 'extension-client.js', 'demo.html', 'demo.js', 'tests/extractor.html', 'tests/extractor-tests.js', 'tests/actions.html', 'tests/actions-tests.js', 'page-runtime.js'].map((file) => [`/${file}`, file]));
-for (const file of ['shared-storage.js', 'ui-client.js', 'tests/screenshot-worker.js']) files.set('/' + file, file);
+for (const file of ['cloud-client.js', 'shared-storage.js', 'ui-client.js', 'tests/screenshot-worker.js']) files.set('/' + file, file);
 files.set('/', 'index.html');
 files.set('/automatic-access.js', 'automatic-access.js');
 files.set('/tabs-controller.js', 'tabs-controller.js');
