@@ -51,7 +51,8 @@ function FloatingReview({ shared, onError, onPreview }) {
 }
 function Launcher() {
   const [shared, setShared] = useState({}), [config, setConfig] = useState(null);
-  const [task, setTask] = useState(globalThis.ClickFlowStorage?.getItem('clickflow-composer-draft') || ''), [error, setError] = useState(''), [starting, setStarting] = useState(false);
+  const [task, setTask] = useState(globalThis.ClickFlowStorage?.getItem('clickflow-composer-draft') || ''), [error, setError] = useState(''), [starting, setStarting] = useState(false), [voiceState, setVoiceState] = useState(''), [voiceText, setVoiceText] = useState('');
+  const voiceRef = useRef(null), voiceTextRef = useRef(''), cancelVoice = useRef(false), voiceSubmitRef = useRef(false);
   const [visible, setVisible] = useState(true), [dragging, setDragging] = useState(false), [previewPanel, setPreviewPanel] = useState(false), [celebrated, setCelebrated] = useState(false);
   const card = useRef(null);
   const [geometry, setGeometry] = useState(null);
@@ -129,7 +130,8 @@ function Launcher() {
   }
   async function submit(event) {
     event.preventDefault();
-    if (!event.nativeEvent.isTrusted || !task.trim() || task.length > 2000 || busy || starting || !ready) return;
+    const voiceSubmit = voiceSubmitRef.current; voiceSubmitRef.current = false;
+    if ((!event.nativeEvent.isTrusted && !voiceSubmit) || !task.trim() || task.length > 2000 || busy || starting || !ready) return;
     setError(''); setStarting(true);
     try {
       if (preview) {
@@ -146,6 +148,18 @@ function Launcher() {
     if (preview) setShared({ execution: { status: 'Stopped', detail: 'Stopped by user.', running: false } });
     else RelayExtension.stop();
   }
+  function beginVoice() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) { setError('Voice input is unavailable in this Chrome session.'); return; }
+    const recognition = new Recognition(); voiceRef.current = recognition; voiceTextRef.current = ''; cancelVoice.current = false;
+    recognition.lang = navigator.language || 'en-US'; recognition.continuous = false; recognition.interimResults = true;
+    setError(''); setVoiceText(''); setVoiceState('Listening…');
+    recognition.onresult = event => { let interim=''; for(let i=event.resultIndex;i<event.results.length;i++){ const part=event.results[i][0].transcript; if(event.results[i].isFinal) voiceTextRef.current += part; else interim += part; } setVoiceText(voiceTextRef.current + interim); };
+    recognition.onerror = event => { if(event.error==='not-allowed') setError('Microphone permission was denied.'); else if(event.error!=='aborted') setError('Voice recognition failed. Please try again.'); };
+    recognition.onend = () => { voiceRef.current=null; setVoiceState(''); if(cancelVoice.current) return; const text=voiceTextRef.current.trim().slice(0,2000); if(!text){setVoiceText('');setError('No speech recognized.');return;} setTask(text); globalThis.ClickFlowStorage?.setItem('clickflow-composer-draft',text); setVoiceState('Starting task…'); setTimeout(()=>{voiceSubmitRef.current=true;document.getElementById('floating-task')?.form?.requestSubmit();},0); };
+    try { recognition.start(); } catch { voiceRef.current=null; setVoiceState(''); setError('Could not start voice input.'); }
+  }
+  function cancelVoiceInput() { if(!voiceRef.current)return; cancelVoice.current=true; voiceRef.current.abort(); voiceRef.current=null; setVoiceState(''); setVoiceText(''); }
   const detail = error || config?.error || (!ready && config ? 'Set up your provider in the side panel.' : execution?.detail);
   return <MotionConfig reducedMotion="user">
     {!visible && preview ? <button className="restore-preview" onClick={() => setVisible(true)}>Show ClickFlow</button> : null}
@@ -182,13 +196,15 @@ function Launcher() {
         </div>
         <form onSubmit={submit} className="floating-composer">
           <label className="sr-only" htmlFor="floating-task">Describe your browser task</label>
-          <textarea id="floating-task" rows="1" maxLength={2000} placeholder="Ask ClickFlow…" value={task} disabled={busy || starting}
+          <textarea id="floating-task" rows="1" maxLength={2000} placeholder="Ask ClickFlow…" value={voiceText || task} disabled={busy || starting}
             onChange={event => { setTask(event.target.value); globalThis.ClickFlowStorage?.setItem('clickflow-composer-draft', event.target.value); }} onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && globalThis.ClickFlowStorage?.getItem('relay-ui-enter-to-send') !== 'false') { event.preventDefault(); event.currentTarget.form.requestSubmit(); }
             }} />
+          {voiceState ? <><button type="button" className="voice-cancel-widget" onClick={cancelVoiceInput} aria-label="Cancel voice input" title="Cancel voice input">×</button><button type="button" className="voice-widget recording" onClick={()=>voiceRef.current?.stop()} aria-label="Stop listening and run task" title="Stop listening and run task">■</button></> : <button type="button" className="voice-widget" onClick={beginVoice} aria-label="Start voice input" title="Speak a task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0m5 5v4m-4 0h8"/></svg></button>}
           {busy ? <button type="button" className="send-widget stop-widget" onClick={stop} aria-label="Stop task" title="Stop task"><Glyph type="stop" /></button> : <button className="send-widget" type="submit" disabled={!task.trim() || !ready || starting} aria-label="Run task"><Glyph type="send" /></button>}
         </form>
         {execution?.status && <div className="widget-status" role="status" aria-live="polite"><span className={`activity-dot ${busy ? 'active' : ''}`} /><span>{execution?.step ? `Step ${execution.step} · ` : ''}{phase}</span></div>}
+        {voiceState && <div className="widget-status" role="status" aria-live="polite">{voiceState}</div>}
         {detail ? <p className={`widget-detail ${error || mood === 'concerned' ? 'error' : ''}`}>{detail}</p> : null}
         <FloatingReview key={execution?.confirmation?.id || shared.clarification?.id || 'none'} shared={shared}
           onError={setError} onPreview={setShared} />

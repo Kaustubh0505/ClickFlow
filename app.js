@@ -219,6 +219,28 @@ $('#context-toggle').addEventListener('click', () => setContext(!contextEnabled)
 $('#remove-context').addEventListener('click', () => { setContext(false); $('#task-input').focus(); });
 document.querySelectorAll('.starter').forEach((button) => button.addEventListener('click', () => fillPrompt(button.dataset.prompt)));
 $('#task-input').addEventListener('input', updateInput);
+const voiceButton = $('#voice-button'), voiceStatus = $('#voice-status'), voiceCancel = $('#voice-cancel');
+let voiceRecognition = null, voiceTranscript = '', voiceCancelled = false;
+function resetVoice() { voiceRecognition = null; voiceButton.setAttribute('aria-label', 'Start voice input'); voiceButton.title = 'Speak a task'; voiceButton.classList.remove('recording'); voiceCancel.hidden = true; }
+voiceCancel.addEventListener('click', () => { if (!voiceRecognition) return; voiceCancelled = true; voiceRecognition.abort(); voiceStatus.textContent = 'Voice input cancelled.'; resetVoice(); });
+voiceButton.addEventListener('click', () => {
+  if (voiceRecognition) { voiceStatus.textContent = 'Finishing transcription…'; voiceRecognition.stop(); return; }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) { voiceStatus.textContent = 'Voice input is unavailable in this Chrome session.'; return; }
+  voiceTranscript = ''; voiceCancelled = false;
+  const recognition = new Recognition(); voiceRecognition = recognition;
+  recognition.lang = navigator.language || 'en-US'; recognition.continuous = false; recognition.interimResults = true;
+  voiceButton.setAttribute('aria-label', 'Stop listening and run task'); voiceButton.title = 'Stop listening and run task'; voiceButton.classList.add('recording'); voiceCancel.hidden = false; voiceStatus.textContent = 'Listening…';
+  recognition.onresult = event => { let interim=''; for (let i=event.resultIndex;i<event.results.length;i++) { if (event.results[i].isFinal) voiceTranscript += event.results[i][0].transcript; else interim += event.results[i][0].transcript; } voiceStatus.textContent = `Listening… ${voiceTranscript}${interim}`; };
+  recognition.onerror = event => { voiceStatus.textContent = event.error === 'not-allowed' ? 'Microphone permission was denied.' : 'Voice recognition failed. Please try again.'; voiceCancelled = true; };
+  recognition.onend = () => {
+    resetVoice();
+    const text = voiceTranscript.trim();
+    if (!voiceCancelled && text) { $('#task-input').value = text.slice(0,2000); updateInput(); voiceStatus.textContent = 'Starting task…'; $('#task-form').requestSubmit(); }
+    else if (!voiceCancelled) voiceStatus.textContent = 'No speech recognized.';
+  };
+  try { recognition.start(); } catch { voiceRecognition = null; voiceStatus.textContent = 'Could not start voice input.'; }
+});
 $('#task-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && preferences.enterToSend) {
     event.preventDefault(); if ($('#task-input').value.trim()) $('#task-form').requestSubmit();
