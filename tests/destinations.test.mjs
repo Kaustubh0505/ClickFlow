@@ -24,7 +24,13 @@ test('Unknown and ambiguous names pause for an address or choice and abort clean
   resolver.context.document = {
     body: { append() {} },
     createElement(tag) {
-      const node = { tag, children: [], checked: false, value: '', append(...children) { this.children.push(...children); }, setAttribute() {}, addEventListener() {}, showModal() {}, focus() {}, remove() { this.removed = true; } };
+      const node = {
+        tag, children: [], checked: false, value: '', events: {}, attributes: {},
+        append(...children) { this.children.push(...children); },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, callback) { this.events[name] = callback; },
+        showModal() {}, focus() {}, remove() { this.removed = true; },
+      };
       nodes.push(node); return node;
     },
   };
@@ -35,13 +41,14 @@ test('Unknown and ambiguous names pause for an address or choice and abort clean
   assert.equal(nodes.find(node => node.type === 'checkbox').checked, false);
   nodes.find(node => node.type === 'text').value = 'portal.example.test/team';
   nodes.find(node => node.type === 'checkbox').checked = true;
-  nodes.find(node => node.textContent === 'Continue').onclick();
+  const form = nodes.find(node => node.tag === 'form');
+  form.events.submit({ preventDefault() {} });
   assert.equal((await pending).url, 'https://portal.example.test/team');
   assert.equal(JSON.parse(resolver.storage.get('clickflow-websites'))['project portal'], 'https://portal.example.test/team');
   const another = resolver.resolve(resolver.intent('Open Unknown Project'), [], [], controller.signal);
   controller.abort(); await assert.rejects(another, /cancelled/);
   const choices = resolver.resolve(resolver.intent('Open Dashboard'), [{title:'Dashboard A', url:'https://a.example.test/'}, {title:'Dashboard B',url:'https://b.example.test/'}], [], new AbortController().signal);
-  nodes.find(node => node.textContent === 'Dashboard B — https://b.example.test/').onclick();
+  nodes.find(node => node.className === 'destination-option' && node.children[0].children[0].textContent === 'Dashboard B').onclick();
   assert.equal((await choices).url, 'https://b.example.test/');
   const section = { children: [], append(...children) { this.children.push(...children); } };
   resolver.settings(section);
