@@ -18,7 +18,7 @@ function event() {
 async function setup(options = {}) {
   const localTab = { id: 11, windowId: 2 };
   const token = 'fixture-only';
-  const session = { 'clickflow-grants': [[11, { token, windowId: 2, documentId: 'site-document' }]] };
+  const session = { 'clickflow-grants': [[11, { token, windowId: 2, documentId: 'site-document' }]], ...options.session };
   const injections = [], starts = [], approvals = [], surfaceUpdates = [];
   const chrome = {
     runtime: { id, onConnect: event(), onMessage: event(), sendMessage: async () => {} },
@@ -26,15 +26,15 @@ async function setup(options = {}) {
     commands: { onCommand: event() },
     sidePanel: {onClosed:event(),onOpened:event()},
     storage: { session: { get: async () => structuredClone(session), setAccessLevel: async () => {}, set: async value => Object.assign(session, structuredClone(value)) } },
-    tabs: { query: async () => [{id:11}], onUpdated: event(), onRemoved: event() },
-    scripting: { executeScript: async script => { injections.push(script.target); if (script.args) surfaceUpdates.push(script.args[0]); return []; } },
+    tabs: { query: async () => [options.activeTab?.() || { id: 11 }], onActivated: event(), onUpdated: event(), onRemoved: event() },
+    scripting: { executeScript: async script => { injections.push(script.target); if (script.args) surfaceUpdates.push(script.args[0]); return [{ result: script.args?.[0] === true }]; } },
   };
   const controller = {
     ready: Promise.resolve(), state: () => ({ task: { id: 'shared-run', tabId: 11, windowId: 2 }, execution: { running: true, step: 3, completed: [{ command: 'relay.click("e1");', outcome: 'dispatched' }] } }), reviewConnected() {},
     start: async args => { starts.push(args); return { runId: 'fixture-run' }; },
     confirm: key => { approvals.push(key); return true; },
   };
-  const ctx = { chrome, crypto: webcrypto, console, importScripts() {}, RelayExtension: {}, ClickFlowController: { create: () => controller },
+  const ctx = { chrome, crypto: webcrypto, console, AbortController, ClickFlowAutomaticAccess: { enabled: async () => options.enabled?.() ?? false }, importScripts() {}, RelayExtension: {}, ClickFlowController: { create: () => controller },
     RelayProviders: { create: () => ({ refresh: options.configuration || (async () => ({ providers: [] })) }) },
     ClickFlowStorage: { ready: Promise.resolve(), getItem: () => 'openrouter', subscribe() {} },
   };
@@ -132,7 +132,7 @@ test('Native panel close disables the cursor while the panel port stays connecte
 test('Toolbar activation attaches the bot first without opening the panel or starting a task',async()=>{
  let attached;
  const attachedSignal=new Promise(resolve=>{attached=resolve;});
- const h=await setup({attachment:{attach:async tab=>{attached(tab.id);}}});
+ const h=await setup({attachment:{attach:async tab=>{attached(tab.id); return { documentId: 'site-document' };}}});
  let opened=0, closed=0;
  h.chrome.sidePanel.open=async()=>{opened++;};
  h.chrome.sidePanel.close=async()=>{closed++;};
@@ -140,4 +140,40 @@ test('Toolbar activation attaches the bot first without opening the panel or sta
  assert.equal(await attachedSignal,11);
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(opened,0);assert.equal(closed,1);assert.equal(h.starts.length,0);
+});
+
+test('Tab following skips ungranted or loading pages and drops stale attachment results', async () => {
+  let active = { id: 11, windowId: 2, status: 'complete', url: 'https://first.test/' };
+  let enabled = false, release, started;
+  const startedAttachment = new Promise(resolve => { started = resolve; });
+  const attached = [];
+  const h = await setup({
+    activeTab: () => active, enabled: () => enabled,
+    session: { 'clickflow-ui-modes': [[2, 'bot']], 'clickflow-hidden-bots': [14] },
+    attachment: { async attach(tab) {
+      attached.push(tab.id);
+      if (tab.id === 11) await new Promise(resolve => { release = resolve; started(); });
+      return { tabId: tab.id, documentId: 'document-' + tab.id };
+    } },
+  });
+  await h.chrome.tabs.onActivated.emit({ tabId: 11, windowId: 2 });
+  assert.deepEqual(attached, []);
+  enabled = true;
+  const previous = h.chrome.tabs.onActivated.emit({ tabId: 11, windowId: 2 });
+  await startedAttachment;
+  active = { ...active, id: 12, url: 'https://second.test/', status: 'loading' };
+  await h.chrome.tabs.onActivated.emit({ tabId: 12, windowId: 2 });
+  release();
+  await previous;
+  assert.deepEqual(attached, [11]);
+  assert.ok(!h.injections.some(({ documentIds }) => documentIds?.includes('document-11')));
+  active = { ...active, status: 'complete' };
+  await h.chrome.tabs.onUpdated.emit(12, { status: 'complete' }, { ...active, active: true });
+  assert.deepEqual(attached, [11, 12]);
+  assert.ok(h.injections.some(({ documentIds }) => documentIds?.includes('document-12')));
+  for (const [id, url] of [[13, 'chrome://settings/'], [14, 'https://hidden.test/']]) {
+    active = { ...active, id, url };
+    await h.chrome.tabs.onActivated.emit({ tabId: id, windowId: 2 });
+  }
+  assert.deepEqual(attached, [11, 12]);
 });
