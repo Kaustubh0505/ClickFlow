@@ -43,6 +43,172 @@ document.querySelector('#run').addEventListener('click', () => {
     assert(count === 2, 'Search submissions failed');
     }
   });
+  test('Choosing a suggestion by click or Enter does not require approval or submit the form', () => {
+    for (const enter of [false, true]) {
+      const run = setup('Send', '<input aria-label="To recipients" role="combobox" aria-expanded="true" aria-controls="suggestions" aria-activedescendant="contact"><div id="suggestions" role="listbox"><div id="contact" role="option">Example contact</div></div>');
+      const field = fixture.querySelector('[role="combobox"]'), option = fixture.querySelector('[role="option"]');
+      let selections = 0;
+      option.addEventListener('click', () => selections++);
+      field.focus();
+      const snapshot = RelayPage.capture(), ref = snapshot.snapshotText.match(/^\[(e\d+)\] option "Example contact"/m)[1];
+      const script = enter ? 'relay.press("ENTER");' : `relay.click("${ref}");`;
+      assert(!RelayPage.validate(snapshot.snapshotId, script, { confirmationRequested: true }).confirmationRequired, 'Suggestion was gated');
+      RelayPage.execute(snapshot.snapshotId, 0);
+      assert(selections === 1 && run.count === 0, 'Suggestion did not activate exactly once without submitting');
+      const fresh = RelayPage.capture();
+      const send = fresh.snapshotText.match(/^\[(e\d+)\] button "Send"/m)[1];
+      assert(RelayPage.validate(fresh.snapshotId, `relay.click("${send}");`).confirmationRequired, 'Send was not gated after selection');
+    }
+  });
+  test('Enter on an unresolvable or changed suggestion stops before dispatch', () => {
+    const run = setup('Send', '<input aria-label="To recipients" role="combobox" aria-expanded="true" aria-controls="suggestions"><div id="suggestions" role="listbox"><div id="contact" role="option">Example contact</div><div id="other" role="option">Other contact</div></div>');
+    const field = fixture.querySelector('[role="combobox"]');
+    field.focus();
+    let snapshot = RelayPage.capture();
+    const script = 'relay.press("ENTER");';
+    assert(errorOf(() => RelayPage.validate(snapshot.snapshotId, script)).code === 'UNSUPPORTED_ACTION', 'Unknown suggestion could submit the form');
+    field.setAttribute('aria-activedescendant', 'contact');
+    snapshot = RelayPage.capture();
+    RelayPage.validate(snapshot.snapshotId, script);
+    let selections = 0;
+    fixture.querySelector('#other').addEventListener('click', () => selections++);
+    field.setAttribute('aria-activedescendant', 'other');
+    assert(errorOf(() => RelayPage.execute(snapshot.snapshotId, 0)).dispatched === false, 'Replacement suggestion was dispatched');
+    field.setAttribute('aria-activedescendant', 'contact');
+    snapshot = RelayPage.capture();
+    RelayPage.validate(snapshot.snapshotId, script);
+    fixture.querySelector('textarea').focus();
+    assert(errorOf(() => RelayPage.execute(snapshot.snapshotId, 0)).code === 'TARGET_CHANGED', 'Moving focus changed Enter into a submit action');
+    assert(run.count === 0 && selections === 0, 'Enter submitted or selected a different option');
+  });
+  test('Background title updates leave a stable send confirmation valid', () => {
+    const original = document.title, run = setup('Send');
+    RelayPage.validate(run.snapshot.snapshotId, run.script);
+    const review = RelayPage.prepareConfirmation(run.snapshot.snapshotId);
+    try {
+      document.title = 'New unread count';
+      assert(RelayPage.confirmationStatus(run.snapshot.snapshotId, review.token).valid, 'Title changed the confirmation checkpoint');
+      RelayPage.execute(run.snapshot.snapshotId, 0, review.token);
+      assert(run.count === 1, 'Approved action did not run');
+    } finally { document.title = original; }
+  });
+  test('Layout wrappers and scrolling leave the same review valid when the target returns to view', () => {
+    const run = setup('Send', '<p>Message summary</p>');
+    const id = run.snapshot.snapshotId;
+    const spacer = document.createElement('div');
+    spacer.style.height = '180vh';
+    fixture.after(spacer);
+    try {
+      RelayPage.validate(id, run.script);
+      const review = RelayPage.prepareConfirmation(id);
+      const summary = fixture.querySelector('p');
+      summary.innerHTML = '<span class="wrapper">Message </span><span>summary</span>';
+      const wrapper = document.createElement('div');
+      wrapper.className = 'layout-update';
+      run.button.before(wrapper);
+      wrapper.append(run.button);
+      scrollTo(0, innerHeight);
+      const scrolled = RelayPage.confirmationStatus(id, review.token, true);
+      assert(scrolled.needsView && !scrolled.valid && run.count === 0, 'Offscreen target did not keep approval pending');
+      scrollTo(0, 0);
+      assert(RelayPage.confirmationStatus(id, review.token, true).valid, 'Layout-only rerender invalidated approval');
+      RelayPage.execute(id, 0, review.token);
+      assert(run.count === 1, 'Same approved target did not dispatch once');
+    } finally { scrollTo(0, 0); spacer.remove(); }
+  });
+  test('Equivalent fields, autosave and inbox updates preserve approval in a compose dialog', () => {
+    fixture.innerHTML = '<p id="inbox">Inbox (1)</p><section role="dialog" aria-label="Compose"><span data-email="fixture@example.test">Fixture recipient</span><input aria-label="Subject" value="Fixture subject"><div role="textbox" contenteditable aria-label="Message body">Fixture body</div><p role="status">Saving…</p><button type="button">Send</button></section>';
+    const send = fixture.querySelector('button');
+    let sends = 0;
+    send.onclick = () => sends++;
+    const snapshot = RelayPage.capture(), ref = snapshot.snapshotText.match(/^\[(e\d+)\] button "Send"/m)[1];
+    RelayPage.validate(snapshot.snapshotId, `relay.click("${ref}");`);
+    const review = RelayPage.prepareConfirmation(snapshot.snapshotId);
+    fixture.querySelector('#inbox').outerHTML = '<p id="inbox">Inbox (2)</p>';
+    for (const field of fixture.querySelectorAll('input,[contenteditable]')) field.replaceWith(field.cloneNode(true));
+    fixture.querySelector('[role="status"]').outerHTML = '<span aria-live="polite"><span>Draft saved</span></span>';
+    assert(RelayPage.confirmationStatus(snapshot.snapshotId, review.token, true, true).valid, 'Equivalent draft lost approval');
+    RelayPage.execute(snapshot.snapshotId, 0, review.token);
+    assert(sends === 1, 'The original approval did not dispatch exactly once');
+  });
+  test('Draft edits rotate the approval token and leave dispatch waiting for a new click', () => {
+    for (const mutate of [
+      () => { fixture.querySelector('[type=email]').value = 'other@example.test'; },
+      () => { fixture.querySelector('[aria-label=Subject]').value = 'Updated subject'; },
+      () => { fixture.querySelector('textarea').value = 'Updated body'; },
+      () => { fixture.querySelector('[data-attachment-id]').setAttribute('data-attachment-id', 'updated'); },
+      () => { fixture.querySelector('[data-email]').setAttribute('data-email', 'other@example.test'); },
+    ]) {
+      const run = setup('Send', '<input aria-label="Subject"><span data-email="fixture@example.test">Recipient chip</span><span data-attachment-id="first">Attachment</span>');
+      const id = run.snapshot.snapshotId;
+      RelayPage.validate(id, run.script);
+      const review = RelayPage.prepareConfirmation(id);
+      mutate();
+      const fresh = RelayPage.confirmationStatus(id, review.token, true, true);
+      assert(!fresh.valid && fresh.replacementToken && fresh.replacementToken !== review.token && run.count === 0, 'Draft change did not require new approval');
+      assert(errorOf(() => RelayPage.execute(id, 0, review.token)).code === 'INVALID_APPROVAL' && run.count === 0, 'Old approval could dispatch the changed draft');
+      assert(RelayPage.confirmationStatus(id, fresh.replacementToken, true, true).valid, 'The new review could not be approved');
+      RelayPage.execute(id, 0, fresh.replacementToken);
+      assert(run.count === 1, 'New approval did not dispatch exactly once');
+    }
+  });
+  test('A same-name replacement attachment requires a new review', () => {
+    const run = setup('Send', '<input type="file" aria-label="Attachment">');
+    const attach = content => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([content], 'fixture.txt', { type: 'text/plain', lastModified: 1 }));
+      fixture.querySelector('[type=file]').files = transfer.files;
+    };
+    attach('old');
+    const id = run.snapshot.snapshotId;
+    RelayPage.validate(id, run.script);
+    const review = RelayPage.prepareConfirmation(id);
+    assert(RelayPage.confirmationStatus(id, review.token, true, true).valid, 'An unchanged attachment lost approval');
+    attach('new');
+    assert(RelayPage.confirmationStatus(id, review.token, true, true).replacementToken && run.count === 0, 'Changed attachment retained approval');
+  });
+  test('A fresh draft review inherits the original deadline', () => {
+    const run = setup('Send'), id = run.snapshot.snapshotId;
+    RelayPage.validate(id, run.script);
+    const original = Date.now, start = original();
+    const review = RelayPage.prepareConfirmation(id);
+    try {
+      fixture.querySelector('textarea').value = 'Updated';
+      Date.now = () => start + 299999;
+      const fresh = RelayPage.confirmationStatus(id, review.token, true, true);
+      assert(fresh.replacementToken, 'Late edit did not open a new review');
+      Date.now = () => start + 300010;
+      assert(errorOf(() => RelayPage.confirmationStatus(id, fresh.replacementToken, true, true)).code === 'CONFIRMATION_EXPIRED' && run.count === 0, 'New card extended the deadline');
+    } finally { Date.now = original; }
+  });
+  test('Target replacement ends the review and a pre-dispatch edit prevents the approved send', () => {
+    let run = setup('Send'), id = run.snapshot.snapshotId;
+    RelayPage.validate(id, run.script);
+    let review = RelayPage.prepareConfirmation(id);
+    run.button.replaceWith(run.button.cloneNode(true));
+    assert(errorOf(() => RelayPage.confirmationStatus(id, review.token, true, true)).code === 'CONFIRMATION_TARGET_CHANGED' && run.count === 0, 'Replaced target received a new approval');
+    run = setup('Send'); id = run.snapshot.snapshotId;
+    RelayPage.validate(id, run.script);
+    review = RelayPage.prepareConfirmation(id);
+    assert(RelayPage.confirmationStatus(id, review.token, true, true).valid, 'Approval should be valid before the edit');
+    fixture.querySelector('textarea').value = 'Late edit';
+    assert(errorOf(() => RelayPage.execute(id, 0, review.token)).code === 'CONFIRMATION_CHANGED' && run.count === 0, 'Edit between approval and dispatch did not stop Send');
+  });
+  test('Review text, rendered transaction details, and submission destinations still invalidate approval', () => {
+    for (const change of [
+      () => { fixture.querySelector('p span').textContent = 'New amount'; },
+      () => { fixture.querySelector('p span').style.display = 'none'; },
+      run => { run.button.setAttribute('formaction', '/different'); },
+    ]) {
+      const run = setup('Submit', '<p><span>Amount: 12</span></p>');
+      const id = run.snapshot.snapshotId;
+      RelayPage.validate(id, run.script);
+      const review = RelayPage.prepareConfirmation(id);
+      change(run);
+      assert(errorOf(() => RelayPage.confirmationStatus(id, review.token, true)).code === 'CONFIRMATION_CHANGED' && run.count === 0,
+        'Changed amount or submission destination retained approval');
+    }
+  });
   test('Enter on non-search form submission is gated before keyboard handlers run', () => {
     const run = setup('Submit'); fixture.querySelector('input').focus(); const snapshot = RelayPage.capture();
     let keyEvents = 0; fixture.addEventListener('keydown', () => keyEvents++, { once: true });

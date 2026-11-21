@@ -40,6 +40,14 @@ test('The shared classifier covers consequential labels/destinations and native 
   assert.equal(parser.classifyAction({ action: 'press', key: 'ENTER' }, node('Query', { ...form, querySelector: selector => selector.startsWith('button') ? { textContent: 'Search' } : null })), null);
   assert.equal(parser.classifyAction({ action: 'click' }, node('Open', null, { getAttribute: key => key === 'href' ? 'https://example.test/delete_item' : null })).category, 'delete');
   assert.equal(parser.classifyAction({ action: 'type' }, node('Send', form)), null);
+  for (const label of ['Compose', 'Reply', 'Forward', 'Add to cart', 'Next step', 'Preview draft']) {
+    const preparatory = node(label, { ...form, getAttribute: key => key === 'action' ? '/send' : null }, { type: 'button' });
+    assert.ok(parser.isPreparation({ action: 'click' }, preparatory, label));
+    assert.equal(parser.classifyAction({ action: 'click' }, preparatory, label), null);
+  }
+  assert.equal(parser.classifyAction({ action: 'click' }, node('Submit application', null, { type: 'button' })).category, 'submit');
+  assert.equal(parser.classifyAction({ action: 'press', key: 'ENTER' }, node('Draft', form, { localName: 'textarea', type: 'textarea' })).category, 'submit');
+
 });
 const event = () => { const listeners = new Set(); return { addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn), fire: (...args) => [...listeners].forEach(fn => fn(...args)), get size() { return listeners.size; } }; };
 async function harness(options = {}) {
@@ -60,10 +68,16 @@ async function harness(options = {}) {
         const [operation, args] = injection.args;
         if (injection.args.length === 1) { clears++; return []; }
         if (operation === 'viewState') return [{ result: { ok: true, value: { ...view } } }];
-        if (operation === 'validate') return [{ result: { ok: true, value: { count: 1, confirmationRequired: options.runtimeGate !== false } } }];
+        if (operation === 'validate') return [{ result: { ok: true, value: { count: 1, confirmationRequired: options.preparation ? false : options.runtimeGate !== false || args[2]?.confirmationRequested === true } } }];
         if (operation === 'prepareConfirmation') return [{ result: { ok: true, value: { token: 'private-runtime-token', category: 'send', target: 'Send', title: tab.title, origin: 'https://example.test', reason: 'Send a message' } } }];
         if (operation === 'confirmationStatus') {
           checks++;
+          if (options.refreshDraft) {
+            assert.equal(args[3], true);
+            assert.equal(args[1], checks === 1 ? 'private-runtime-token' : 'new-private-runtime-token');
+            if (checks === 1) return [{ result: { ok: true, value: { valid: false, replacementToken: 'new-private-runtime-token' } } }];
+          }
+          if (options.offscreen && checks === 1) return [{ result: { ok: true, value: { valid: false, needsView: true } } }];
           if (options.changed) return [{ result: { ok: false, error: 'Changed private value', code: 'CONFIRMATION_CHANGED' } }];
           return [{ result: { ok: true, value: { valid: true } } }];
         }
@@ -78,13 +92,17 @@ async function harness(options = {}) {
     },
     fetch: async (_url, init) => {
       const sent = JSON.parse(init.body); requests.push(sent);
-      const selected = requests.length === 1 ? { ...decision, status: options.modelStatus || 'needs_confirmation' } : { status: 'done', action: '', reason: 'Observed a result' };
+      if (options.correction && requests.length === 1) return { ok: false, json: async () => ({
+        error: 'Google Gemini did not return a valid ClickFlow script: Invalid ClickFlow command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.',
+        ...(options.messageOnly ? {} : { code: 'INVALID_DECISION' }), script: '{"action":"relay.click(e1)"}',
+      }) };
+      const selected = requests.length === (options.correction ? 2 : 1) ? { ...decision, status: options.modelStatus || 'needs_confirmation', ...(options.preparation ? { action: 'relay.focus("e1");' } : {}) } : { status: 'done', action: '', reason: 'Observed a result' };
       return { ok: true, json: async () => ({ ...selected, snapshotId: sent.snapshotId, rawResponse: JSON.stringify(selected) }) };
     },
   };
   vm.createContext(sandbox); for (const file of ['relay-script.js', 'recovery-context.js', 'extension-client.js']) vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'), sandbox);
   api = sandbox.RelayExtension;
-  return { api, progress, requests, executions, events, get clears() { return clears; }, get checks() { return checks; }, run: callback => api.run('Send the synthetic message', state => { progress.push(state); callback?.(state); }) };
+  return { api, progress, requests, executions, events, get clears() { return clears; }, get checks() { return checks; }, run: callback => api.run('Send the synthetic message', state => { progress.push(state); callback?.(state); }, { provider: options.provider }) };
 }
 test('Model and runtime confirmation paths pause without requests or recovery, then consume one action', async () => {
   for (const options of [{ runtimeGate: false }, { modelStatus: 'continue' }]) {
@@ -139,11 +157,86 @@ test('An idle confirmation wait makes no additional model call or dispatch and l
   await h.run(state => {
     if (!state.confirmation) return;
     checked = new Promise(resolve => setTimeout(() => {
-      assert.equal(h.requests.length, 1); assert.equal(h.executions.length, 0);
+      assert.equal(h.requests.length, 1); assert.equal(h.executions.length, 0); assert.equal(h.checks, 0);
       assert.equal(state.recoveryAttempts.length, 0); assert.equal(h.api.busy, true);
       h.api.reject(state.confirmation.id); resolve();
-    }, 30));
+    }, 550));
   });
   await checked;
   assert.equal(h.requests.length, 1); assert.equal(h.executions.length, 0);
+});
+
+test('Preparatory steps advance when the runtime declines an unnecessary model confirmation', async () => {
+  const h = await harness({ preparation: true });
+  await h.run(state => assert.equal(state.confirmation, null));
+  assert.equal(h.progress.at(-1).status, 'Model reports complete');
+  assert.equal(h.executions.length, 1);
+  assert.equal(h.executions[0].length, 2);
+});
+
+test('An offscreen target keeps the same review pending and requires a second deliberate confirmation', async () => {
+  const h = await harness({ offscreen: true });
+  let id;
+  await h.run(state => {
+    if (!state.confirmation) return;
+    if (!id) {
+      id = state.confirmation.id;
+      assert.equal(h.api.confirm(id), true);
+      return;
+    }
+    assert.equal(state.confirmation.id, id);
+    assert.equal(state.confirmation.attempt, 1);
+    assert.match(state.confirmation.notice, /back into view/);
+    assert.equal(h.executions.length, 0);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.api.confirm(id), true);
+  });
+  assert.equal(h.progress.at(-1).status, 'Model reports complete');
+  assert.equal(h.checks, 2);
+  assert.equal(h.executions.length, 1);
+});
+
+test('A corrected Send decision still waits for explicit single-use confirmation', async () => {
+  for (const messageOnly of [false, true]) {
+    const h = await harness({ correction: true, modelStatus: 'continue', messageOnly, provider: 'gemini' });
+    await h.run(state => {
+      if (!state.confirmation) return;
+      assert.equal(h.requests.length, 2);
+      assert.equal(h.requests[1].recoveryContext?.code, messageOnly ? undefined : 'INVALID_DECISION');
+      assert.equal(h.executions.length, 0);
+      assert.equal(h.api.confirm(state.confirmation.id), true);
+      assert.equal(h.api.confirm(state.confirmation.id), false);
+    });
+    assert.equal(h.progress.at(-1).status, 'Model reports complete');
+    assert.equal(h.executions.length, 1);
+    assert.equal(h.executions[0][2], 'private-runtime-token');
+  }
+});
+
+test('Refreshing a draft review keeps the step pending and accepts only a new confirmation ID', async () => {
+  for (const finish of ['confirm', 'cancel']) {
+    const h = await harness({ refreshDraft: true });
+    let old;
+    await h.run(state => {
+      if (!state.confirmation) return;
+      assert.equal(h.requests.length, 1);
+      assert.equal(h.executions.length, 0);
+      if (!old) {
+        old = state.confirmation.id;
+        assert.equal(h.api.confirm(old), true);
+        assert.equal(h.api.confirm(old), false);
+        return;
+      }
+      assert.notEqual(state.confirmation.id, old);
+      assert.match(state.confirmation.notice, /Draft changed — review again/);
+      assert.ok(!JSON.stringify(state).includes('private-runtime-token'));
+      assert.equal(h.api.confirm(old), false);
+      assert.equal(h.api.reject(old), false);
+      assert.equal(finish === 'confirm' ? h.api.confirm(state.confirmation.id) : h.api.reject(state.confirmation.id), true);
+    });
+    assert.equal(h.progress.at(-1).status, finish === 'confirm' ? 'Model reports complete' : 'Stopped');
+    assert.equal(h.executions.length, finish === 'confirm' ? 1 : 0);
+    assert.equal(h.requests.length, finish === 'confirm' ? 2 : 1);
+    if (finish === 'confirm') assert.equal(h.executions[0][2], 'new-private-runtime-token');
+  }
 });
