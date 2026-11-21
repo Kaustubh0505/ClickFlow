@@ -2,21 +2,23 @@
 (() => {
   'use strict';
   if (globalThis.RelayPage) return;
-  let retained = null;
+  let retained = null, searchMatch = null;
   const ownUI = node => Boolean(globalThis.ClickFlowPageUI?.owns?.(node));
   const pageFocus = () => globalThis.ClickFlowPageUI?.activeElement?.() || document.activeElement;
   const controlLine = (text, id) => text.split('\n').find((line) => line.startsWith(`[${id}] `));
   // Typing is expected to change empty/filled; other role/name/state changes invalidate a target.
   const identity = (line) => line?.replace(/^\[e\d+\] /, '').replace(/\s(?:empty|filled)(?=\s|$)/g, '');
   const failure = (code, message) => Object.assign(new Error(message), { code });
-  const confirmationChanged = () => failure('CONFIRMATION_CHANGED', 'Page or details changed—review again in a new task.');
+  const confirmationChanged = () => failure('CONFIRMATION_CHANGED', 'The action details changed while you were reviewing. Review them in a new task.');
+  const confirmationTargetChanged = () => failure('CONFIRMATION_TARGET_CHANGED', 'The original action target changed or is unavailable. Review it in a new task.');
   function clearConfirmation(snapshotId) {
     if (snapshotId && retained?.snapshotId !== snapshotId) return;
     if (retained?.approval) { clearTimeout(retained.approval.timer); retained.approval = null; }
   }
   function capture(step = 1) {
     clearConfirmation();
-    const captureDOM = () => globalThis.RelayDOM.capture();
+    const captureDOM = () => globalThis.RelayDOM.capture({ preferredControl: searchMatch });
+    if (searchMatch && !searchMatch.isConnected) searchMatch = null;
     const snapshot = globalThis.ClickFlowPageUI?.captureWithoutUI?.(captureDOM) ?? captureDOM();
     const snapshotId = crypto.randomUUID();
     retained = { snapshotId, snapshot, href: location.href, commands: null, next: 0, finished: false, edits: new Map() };
@@ -29,7 +31,7 @@
     console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n` + snapshot.text);
     console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
     const focus = pageFocus();
-    return { snapshotId, snapshotText: snapshot.text, navigationTargets: retained.navigationTargets, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: focus?.getAttribute('aria-label') || focus?.id || focus?.tagName || '' };
+    return { snapshotId, blockingOverlay: Boolean(snapshot.blockingOverlay), snapshotText: snapshot.text, navigationTargets: retained.navigationTargets, stats: snapshot.stats, viewState: viewState(snapshotId), url: location.href, focusedTarget: focus?.getAttribute('aria-label') || focus?.id || focus?.tagName || '' };
   }
   function viewState(snapshotId, checkCapture = false) {
     session(snapshotId);
@@ -76,75 +78,191 @@
     } else if (['click', 'doubleClick'].includes(command.action) && typeof node.click !== 'function') throw new Error(`Target ${command.id} cannot be clicked.`);
     return node;
   }
+  function snapshotRef(run, node) {
+    if (!node) return;
+    for (let i = 1; i <= run.snapshot.stats.includedControls; i++) {
+      if (run.snapshot.getElement(`e${i}`) === node) return `e${i}`;
+    }
+  }
   function focusedTarget(run) {
     let node = pageFocus();
     while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
-    for (let i = 1; i <= run.snapshot.stats.includedControls; i++) if (run.snapshot.getElement(`e${i}`) === node) return target(run, { action: 'focus', id: `e${i}` });
+    const id = snapshotRef(run, node);
+    if (id) return target(run, { action: 'focus', id });
     throw failure('UNSUPPORTED_ACTION', 'Focus a current snapshot control before using the keyboard.');
   }
   function commandNode(run, command) { return command.id ? target(run, command) : command.action === 'press' ? focusedTarget(run) : null; }
-  function targetLabel(run, node) {
-    for (let i = 1; i <= run.snapshot.stats.includedControls; i++) if (run.snapshot.getElement(`e${i}`) === node) {
-      const match = controlLine(run.snapshot.text, `e${i}`)?.match(/^\[e\d+\] \S+ ("(?:[^"\\]|\\.)*")/);
-      if (match) return JSON.parse(match[1]);
+  function effectiveCommand(run, command) {
+    if (command.action !== 'press' || command.key !== 'ENTER') return command;
+    const field = focusedTarget(run);
+    const fieldRef = snapshotRef(run, field);
+    const expanded = field.getAttribute('aria-expanded') === 'true';
+    if (!field.matches?.('[role~="combobox"]') || !expanded) {
+      if (run.enterChoice) throw failure('TARGET_CHANGED', 'The suggestion field lost focus or closed before selection.');
+      return command;
     }
-    return 'Page';
+
+    // Resolve the choice from the current snapshot and live ARIA relationship.
+    // An open suggestions list must never fall through to requestSubmit().
+    const root = field.getRootNode();
+    const active = root.getElementById?.(field.getAttribute('aria-activedescendant'));
+    const id = active && snapshotRef(run, active);
+    const ownsChoice = ['aria-controls', 'aria-owns'].some(attribute => (field.getAttribute(attribute) || '').split(/\s+/)
+      .some(name => name && root.getElementById?.(name)?.contains(active)));
+    const binding = `relation ${fieldRef} activeDescendant=${id}`;
+    if (run.enterChoice && run.enterChoice !== id) throw failure('TARGET_CHANGED', 'The highlighted suggestion changed before selection.');
+    if (!id || !ownsChoice || !active.matches('[role~="option"]') || !run.snapshot.text.split('\n').includes(binding)) {
+      throw failure('UNSUPPORTED_ACTION', 'Click the visible suggestion by its current reference. Enter cannot safely select a suggestion here.');
+    }
+    return { action: 'click', id };
+  }
+  function targetLabel(run, node) {
+    const match = controlLine(run.snapshot.text, snapshotRef(run, node))?.match(/^\[e\d+\] \S+ ("(?:[^"\\]|\\.)*")/);
+    return match ? JSON.parse(match[1]) : 'Page';
   }
   function actionRisk(run, command, node) {
-    const detected = RelayScript.classifyAction(command, node, targetLabel(run, node));
-    const risk = detected || (run.confirmationRequested ? { category: 'action', reason: 'The model requested review before this action.' } : null);
+    const label = targetLabel(run, node);
+    const detected = RelayScript.classifyAction(command, node, label);
+    const risk = detected || (run.confirmationRequested && !RelayScript.isPreparation(command, node, label)
+      ? { category: 'action', reason: 'Review the final action before continuing.' } : null);
     if (risk && command.action === 'doubleClick') throw failure('CONFIRMATION_UNSUPPORTED', 'Consequential double-clicks are not supported. Use one activation.');
     return risk;
   }
   function confirmationScope(node) {
     if (node?.form) return node.form;
     for (let current = node; current; current = current.assignedSlot || current.parentElement || current.getRootNode()?.host) {
-      if (current.matches?.('form,dialog,[role="dialog"],[role="alertdialog"]')) return current;
+      if (current.matches?.('form,dialog,[role="form"],[role="dialog"],[role="alertdialog"]')) return current;
     }
     return document.body || document.documentElement;
   }
+  const detailAttribute = /^(id|name|role|type|href|action|method|target|enctype|novalidate|form|formaction|formmethod|formtarget|formenctype|formnovalidate|aria-.+|disabled|hidden|inert|readonly|required|contenteditable|for|alt|title|value|download|email|data-hovercard-id|data-file-?name|data-(?:email|address|recipient|attachment)(?:-.+)?)$/;
+  function isAutosaveStatus(node) {
+    if (node.isContentEditable || !node.matches('[role="status"],[aria-live="polite"]') ||
+        !/^(?:saving(?: (?:draft|changes))?|saved|draft saved|(?:all )?changes saved)(?:\.{1,3}|…)?$/i.test(node.textContent.trim())) return false;
+    const statusAttrs = /^(id|class|style|hidden|role|aria-(?:live|atomic|relevant|busy|hidden))$/;
+    const content = [node];
+    while (content.length) {
+      const item = content.pop();
+      if (item.shadowRoot || Array.from(item.attributes).some(attr => !statusAttrs.test(attr.name))) return false;
+      if (item !== node && (!['div', 'span'].includes(item.localName) || item.hasAttribute('role'))) return false;
+      if (!['div', 'span', 'p', 'output'].includes(item.localName)) return false;
+      content.push(...item.children);
+    }
+    return true;
+  }
   function checkpoint(node, scope) {
-    const nodes = [], text = [], seen = new Set(), stack = [scope, ...Array.from(scope.elements || [])];
+    const scoped = scope !== document.body && scope !== document.documentElement;
+    const nodes = [], files = [], text = [], hiddenText = [], fields = [], seen = new Set();
+    const styles = new WeakMap(), suppressed = new WeakMap();
+    const parentOf = current => current.assignedSlot || current.parentElement || current.getRootNode().host;
+    const css = current => {
+      if (!styles.has(current)) styles.set(current, getComputedStyle(current));
+      return styles.get(current);
+    };
+    function isSuppressed(current) {
+      if (!current) return false;
+      if (!suppressed.has(current)) {
+        const style = css(current);
+        suppressed.set(current, style.display === 'none' || Number(style.opacity) === 0 ||
+          style.contentVisibility === 'hidden' || isSuppressed(parentOf(current)));
+      }
+      return suppressed.get(current);
+    }
+    const rendered = current => Boolean(current && !isSuppressed(current) && css(current).visibility === 'visible');
+    const stack = [...Array.from(scope.elements || []).reverse(), scope];
     while (stack.length) {
-      const current = stack.pop(); if (!current || seen.has(current) || ownUI(current)) continue; seen.add(current);
-      if (current.nodeType === Node.TEXT_NODE) text.push(current.data);
+      const current = stack.pop();
+      if (!current || seen.has(current) || ownUI(current)) continue;
+      seen.add(current);
+      if (current.nodeType === Node.TEXT_NODE) {
+        const bucket = scoped && !rendered(parentOf(current)) ? hiddenText : text;
+        bucket.push(current.data);
+      }
       if (current.nodeType === 1) {
-        nodes.push(current);
+        if (scoped && current !== node && current !== scope && isAutosaveStatus(current)) continue;
+        const attrs = Array.from(current.attributes);
+        const semanticAttrs = attrs.filter(attr => detailAttribute.test(attr.name));
+        const layoutOnly = scoped && current !== node && current !== scope && !current.shadowRoot && !semanticAttrs.length &&
+          ['div', 'span'].includes(current.localName) &&
+          attrs.every(attr => /^(class|style|data-.+)$/.test(attr.name));
+        if (!layoutOnly) {
+          // Only the document-wide fallback relies on unrelated node identities.
+          if (!scoped) nodes.push(current);
+          const shown = scoped ? rendered(current) : null;
+          if (scoped) (shown ? text : hiddenText).push(' ');
+          if (current.localName === 'input' && current.type === 'file') files.push(...Array.from(current.files || []));
+          fields.push([current.localName, shown, semanticAttrs.map(attr => [attr.name, attr.value]).sort(([a], [b]) => a.localeCompare(b)),
+            ['input', 'textarea', 'select'].includes(current.localName) ? current.value : null,
+            current.checked ?? null, current.readOnly ?? null, current.disabled ?? null,
+            current.localName === 'select' ? Array.from(current.options, option => [option.value, option.selected, option.disabled]) : null,
+            current.isContentEditable ? current.textContent : null]);
+        }
         if (current.shadowRoot) stack.push(current.shadowRoot);
       }
-      stack.push(...Array.from(current.childNodes || []));
+      stack.push(...Array.from(current.childNodes || []).reverse());
     }
-    // Values stay in this isolated-world closure, never in logs/model payloads.
-    const fields = nodes.map(current => [Array.from(current.attributes).filter(attr => /^(id|name|role|type|href|action|method|form|formaction|aria-.+|disabled|readonly|required|contenteditable)$/.test(attr.name)).map(attr => [attr.name, attr.value]),
-      ['input', 'textarea', 'select'].includes(current.localName) ? current.value : null,
-      current.checked ?? null, current.readOnly ?? null, current.disabled ?? null,
-      current.localName === 'select' ? Array.from(current.options, option => [option.value, option.selected, option.disabled]) : null,
-      current.isContentEditable ? current.textContent : null]);
-    return { nodes, state: JSON.stringify([location.href, document.title, scrollX, scrollY, text, fields]), node };
+    // Review data stays local. Scrolling can change representation, so compare the
+    // text and fields across the full scope independently of viewport clipping.
+    const normalize = parts => parts.join('').replace(/\s+/g, ' ').trim();
+    const content = scoped ? [normalize(text), normalize(hiddenText)] : text;
+    return { nodes, files, state: JSON.stringify([location.href, scope.baseURI, content, fields]) };
   }
-  function matchesCheckpoint(saved, node, scope) {
-    if (saved.node !== node || !node?.isConnected || node.ownerDocument !== document || confirmationScope(node) !== scope) return false;
-    const current = checkpoint(node, scope);
-    return current.state === saved.state && current.nodes.length === saved.nodes.length && current.nodes.every((item, index) => item === saved.nodes[index]);
+  function assertApprovalTarget(approval, node) {
+    if (approval.node !== node || !node?.isConnected || node.ownerDocument !== document || confirmationScope(node) !== approval.scope) {
+      throw confirmationTargetChanged();
+    }
+  }
+  function checkpointMatches(saved, current) {
+    return current.state === saved.state && current.nodes.length === saved.nodes.length &&
+      current.nodes.every((item, index) => item === saved.nodes[index]) && current.files.length === saved.files.length &&
+      current.files.every((file, index) => file === saved.files[index]);
+  }
+  function assertCheckpoint(approval, node) {
+    assertApprovalTarget(approval, node);
+    if (!checkpointMatches(approval.saved, checkpoint(node, approval.scope))) throw confirmationChanged();
   }
   function prepareConfirmation(snapshotId) {
     const run = session(snapshotId);
     if (run.commands?.length !== 1 || run.next !== 0) throw failure('CONFIRMATION_UNAVAILABLE', 'Only one validated page command can be reviewed.');
-    const command = run.commands[0], node = commandNode(run, command), risk = actionRisk(run, command, node);
+    const command = effectiveCommand(run, run.commands[0]), node = commandNode(run, command), risk = actionRisk(run, command, node);
     if (!risk) throw failure('CONFIRMATION_UNAVAILABLE', 'This action did not request confirmation.');
     if (!node) throw failure('CONFIRMATION_UNAVAILABLE', 'This action has no supported review target.');
     clearConfirmation(snapshotId);
     const scope = confirmationScope(node), token = crypto.randomUUID();
-    const approval = { token, command: JSON.stringify(command), node, scope, saved: checkpoint(node, scope), expires: Date.now() + 300000 };
+    const approval = { token, category: risk.category, command: JSON.stringify(command), node, scope, saved: checkpoint(node, scope), expires: Date.now() + 300000 };
     approval.timer = setTimeout(() => { if (retained === run && run.approval === approval) run.approval = null; }, 300000);
     run.approval = approval;
     return { token, category: risk.category, target: targetLabel(run, node), title: document.title, origin: location.origin, reason: risk.reason };
   }
-  function confirmationStatus(snapshotId, token) {
+  function confirmationStatus(snapshotId, token, requireVisible = false, refreshChangedDraft = false) {
     const run = session(snapshotId), approval = run.approval;
     if (!approval || approval.token !== token) throw failure('INVALID_APPROVAL', 'Confirmation is unavailable, expired or already used.');
     if (Date.now() >= approval.expires) { clearConfirmation(snapshotId); throw failure('CONFIRMATION_EXPIRED', 'Confirmation expired. Start a new task to review again.'); }
-    if (!matchesCheckpoint(approval.saved, approval.node, approval.scope)) { clearConfirmation(snapshotId); throw confirmationChanged(); }
+    try {
+      const node = approval.node;
+      assertApprovalTarget(approval, node);
+      const current = checkpoint(node, approval.scope);
+      const changed = !checkpointMatches(approval.saved, current);
+      if (changed && !(requireVisible && refreshChangedDraft && approval.category === 'send')) throw confirmationChanged();
+      if (requireVisible) {
+        const visibility = RelayDOM.capture().getVisibilityRejection?.(node);
+        const rect = node.getBoundingClientRect();
+        if ((visibility === 'offscreen' || visibility === 'ancestorClipped') && rect.width > 0 && rect.height > 0) {
+          return { valid: false, needsView: true };
+        }
+        try {
+          const command = effectiveCommand(run, run.commands[0]);
+          if (approval.command !== JSON.stringify(command) || commandNode(run, command) !== node ||
+              actionRisk(run, command, node)?.category !== approval.category) throw confirmationTargetChanged();
+        } catch { throw confirmationTargetChanged(); }
+      }
+      if (changed) {
+        // Rotate the token in place so the original expiry still applies.
+        approval.token = crypto.randomUUID();
+        approval.saved = current;
+        return { valid: false, replacementToken: approval.token };
+      }
+    } catch (error) { clearConfirmation(snapshotId); throw error; }
     return { valid: true };
   }
   function consumeApproval(run, command, node, token) {
@@ -152,19 +270,25 @@
     confirmationStatus(run.snapshotId, token);
     const approval = run.approval;
     clearConfirmation(run.snapshotId); // Consume before any focus, event or mutation.
-    if (approval.node !== node || approval.command !== JSON.stringify(command)) throw confirmationChanged();
-    return () => { if (!matchesCheckpoint(approval.saved, node, approval.scope)) throw confirmationChanged(); };
+    if (approval.node !== node || approval.command !== JSON.stringify(command)) throw confirmationTargetChanged();
+    return () => assertCheckpoint(approval, node);
   }
+
   function validate(snapshotId, script, options = {}) {
     const run = session(snapshotId);
     const commands = globalThis.RelayScript.parse(script);
-    if (commands.some((command) => ['switchTab', 'openTab'].includes(command.action))) throw failure('UNSUPPORTED_ACTION', 'Tab actions must run through the extension controller.');
+    if (commands.some((command) => ['switchTab', 'openTab', 'back'].includes(command.action))) throw failure('UNSUPPORTED_ACTION', 'Tab actions must run through the extension controller.');
+    if (commands.some(command => command.action === 'waitForPage' && command.condition === 'overlayGone') && !run.snapshot.blockingOverlay) {
+      throw failure('UNSUPPORTED_ACTION', 'The current snapshot has no recognized blocking overlay.');
+    }
     // Resolve and validate the WHOLE batch before the first write.
     for (const command of commands) if (command.id) target(run, command);
     clearConfirmation(snapshotId);
     run.commands = commands;
     run.confirmationRequested = options.confirmationRequested === true;
-    const command = commands.length === 1 ? commands[0] : null;
+    run.enterChoice = undefined;
+    const command = commands.length === 1 ? effectiveCommand(run, commands[0]) : null;
+    if (command && command !== commands[0]) run.enterChoice = command.id;
     const risk = command ? actionRisk(run, command, commandNode(run, command)) : null;
     return { count: commands.length, confirmationRequired: Boolean(risk) };
   }
@@ -188,16 +312,23 @@
     try {
       const run = session(snapshotId);
       if (!run.commands || index !== run.next) throw new Error('Invalid or repeated command sequence.');
-      const command = run.commands[index], node = commandNode(run, command);
+      const planned = run.commands[index], command = effectiveCommand(run, planned), node = commandNode(run, command);
       if (actionRisk(run, command, node) || approvalToken) confirmationStatus(snapshotId, approvalToken);
       await visuals.before(node, command);
       session(snapshotId);
-      if (node && commandNode(run, command) !== node) throw failure('TARGET_CHANGED', 'The action target changed during animation.');
+      const current = effectiveCommand(run, planned);
+      if (node && (command.action !== current.action || command.id !== current.id || commandNode(run, current) !== node)) {
+        throw failure('TARGET_CHANGED', 'The action target changed during animation.');
+      }
       const result = await executePlain(snapshotId, index, approvalToken);
       visuals.dispatched(node, command);
       return result;
     } catch (error) {
       visuals.hide();
+      if (approvalToken && ['TARGET_CHANGED', 'DETACHED_TARGET', 'UNKNOWN_REFERENCE'].includes(error.code)) {
+        clearConfirmation(snapshotId);
+        error = confirmationTargetChanged();
+      }
       if (error.dispatched === undefined) error.dispatched = retained?.next > index;
       throw error;
     } finally { animating = false; }
@@ -206,7 +337,7 @@
     const before = retained?.next;
     try { return executeCommand(snapshotId, index, approvalToken); }
     catch (error) {
-      if (approvalToken && retained?.next === before && !/^(CONFIRMATION_|INVALID_APPROVAL)/.test(error.code || '')) { clearConfirmation(snapshotId); error = confirmationChanged(); }
+      if (approvalToken && retained?.next === before && !/^(CONFIRMATION_|INVALID_APPROVAL)/.test(error.code || '')) { clearConfirmation(snapshotId); error = confirmationTargetChanged(); }
       error.dispatched = retained?.next !== before; throw error;
     }
   }
@@ -239,11 +370,102 @@
       poll();
     });
   }
+  function pollPage(run, timeout, inspect, timeoutMessage = 'Page wait timed out') {
+    return new Promise((resolve, reject) => {
+      const start = performance.now();
+      let timer;
+      const finish = (error, recoveryResult) => {
+        clearTimeout(timer);
+        cancelPendingWait = null;
+        if (error) reject(Object.assign(error, { dispatched: true }));
+        else resolve({ dispatched: true, recoveryResult });
+      };
+      cancelPendingWait = () => finish(new Error('Wait cancelled.'));
+      const poll = () => {
+        try {
+          if (retained !== run || document.visibilityState !== 'visible') throw new Error('Page or tab changed during recovery.');
+          const elapsed = performance.now() - start;
+          const result = inspect(elapsed);
+          if (result || elapsed >= timeout) return finish(null, result || timeoutMessage);
+          timer = setTimeout(poll, Math.min(200, Math.max(0, timeout - elapsed)));
+        } catch (error) { finish(error); }
+      };
+      poll();
+    });
+  }
+  function waitForPage(run, command) {
+    const initial = run.snapshot.text;
+    let previous = initial, lastChange = 0, previousUrl = run.href;
+    return pollPage(run, command.timeout, elapsed => {
+      if (command.condition === 'changed' && location.href !== run.href) return 'Page URL changed';
+      const snapshot = RelayDOM.capture({ preferredControl: searchMatch });
+      if (command.condition === 'overlayGone' && !snapshot.blockingOverlay) return 'Blocking overlay disappeared';
+      if (command.condition === 'changed' && snapshot.text !== initial) return 'Visible page context changed';
+      if (command.condition === 'settled') {
+        if (previous !== snapshot.text || previousUrl !== location.href) {
+          previous = snapshot.text; previousUrl = location.href; lastChange = elapsed;
+        }
+        if (elapsed >= 500 && elapsed - lastChange >= 300 && document.readyState === 'complete') return 'Page settled';
+      }
+    });
+  }
+  function findControl(run, command) {
+    let scrolls = 0, lastScroll = -Infinity;
+    return pollPage(run, 3500, elapsed => {
+      if (location.href !== run.href) return 'Page changed during control search';
+      const snapshot = RelayDOM.capture();
+      if (snapshot.scrollBoundary !== run.snapshot.scrollBoundary) return 'Active scroll area changed during search';
+      const matches = snapshot.findVisibleControls(command.name, command.role);
+      if (matches.length > 1) return `Multiple matches for ${command.name}`;
+      if (matches.length === 1) {
+        searchMatch = matches[0];
+        return `Found ${command.name}`;
+      }
+      if (elapsed - lastScroll < 400) return;
+      if (scrolls >= command.maxScrolls) return `Reached search limit for ${command.name}`;
+      if (!scrollPage(run.snapshot.scrollBoundary, 'down')) {
+        return `Reached end of scroll area without finding ${command.name}`;
+      }
+      scrolls++;
+      lastScroll = elapsed;
+    }, 'Control search timed out');
+  }
+  function historyState(snapshotId) {
+    if (snapshotId) session(snapshotId);
+    const api = globalThis.navigation;
+    const current = typeof api?.traverseTo === 'function' ? api.currentEntry : null;
+    const previous = current && api.entries()[current.index - 1];
+    return { url: location.href, key: current?.key, previousKey: previous?.key, previousUrl: previous?.url };
+  }
+  function traverseBack(snapshotId, from, to) {
+    const run = session(snapshotId);
+    const state = historyState(snapshotId);
+    if (state.url !== from.url || state.key !== from.key || state.previousKey !== to.key || state.previousUrl !== to.url) {
+      throw Object.assign(failure('UNSUPPORTED_ACTION', 'The browser history changed before Back.'), { dispatched: false });
+    }
+    run.finished = true;
+    // An exact history key keeps Chrome from skipping over the verified destination.
+    const { committed, finished } = globalThis.navigation.traverseTo(to.key);
+    committed.catch(() => {});
+    finished.catch(() => {});
+    return { dispatched: true };
+  }
+  function linkTransition(snapshotId, id) {
+    const run = session(snapshotId);
+    const node = target(run, { action: 'click', id });
+    if (node.localName !== 'a' || node.hasAttribute('download') || node.hasAttribute('ping')) return null;
+    const targetName = node.getAttribute('target') || document.querySelector('base[target]')?.getAttribute('target');
+    if (targetName && targetName !== '_self') return null;
+    const expected = RelayScript.safeURL(node.href), from = historyState(snapshotId);
+    if (!expected || !from.key || expected === from.url || new URL(expected).origin !== location.origin ||
+        !run.navigationTargets.some(link => link.elementRef === id && link.url === expected)) return null;
+    return { ...from, expected };
+  }
   function executeCommand(snapshotId, index, approvalToken) {
     const run = session(snapshotId);
     if (!run.commands || index !== run.next) throw new Error('Invalid or repeated command sequence.');
-    const command = run.commands[index];
-    const node = command.id ? target(run, command) : command.action === 'press' ? focusedTarget(run) : null;
+    const command = effectiveCommand(run, run.commands[index]);
+    const node = commandNode(run, command);
     if (command.action === 'scroll' && run.snapshot.scrollBoundary !== RelayDOM.capture().scrollBoundary) {
       throw failure('TARGET_CHANGED', 'The active scrolling area changed before dispatch.');
     }
@@ -253,6 +475,12 @@
     run.next++;
     if (run.next === run.commands.length) run.finished = true;
     if (command.action === 'waitFor' && command.condition) return waitForState(run, command);
+    if (command.action === 'waitForPage') return waitForPage(run, command);
+    if (command.action === 'findControl') {
+      searchMatch = null;
+      return findControl(run, command);
+    }
+    searchMatch = null;
     if (['type', 'fill', 'clear', 'appendText', 'setValue'].includes(command.action)) {
       const editor = RelayDOM.getCapabilities(node).editor;
       const current = editor === 'contenteditable' ? plainText(node) : node.value;
@@ -309,34 +537,37 @@
     } else if (command.action === 'hover') {
       for (const type of ['mouseover', 'mousemove']) node.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
     } else if (command.action === 'scroll') {
-      const boundary = run.snapshot.scrollBoundary;
-      let start = pageFocus();
-      while (start?.shadowRoot?.activeElement) start = start.shadowRoot.activeElement;
-      const ancestors = [];
-      for (let current = start; current; current = current.assignedSlot || current.parentElement || current.getRootNode().host) {
-        ancestors.push(current);
-        if (current === boundary) break;
-      }
-      if (boundary && !ancestors.includes(boundary)) ancestors.splice(0, ancestors.length, boundary);
-      const distance = command.direction === 'down' ? command.distance : -command.distance;
-      let moved = false;
-      for (const element of ancestors) {
-        if (element === document.scrollingElement || !/^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)) continue;
-        const before = element.scrollTop;
-        element.scrollBy({ top: distance, behavior: 'instant' });
-        moved = before !== element.scrollTop;
-        if (moved) break;
-      }
-      if (!moved && !boundary) {
-        const before = window.scrollY;
-        window.scrollBy({ top: distance, behavior: 'instant' });
-        moved = before !== window.scrollY;
-      }
-      return { index, action: command.action, dispatched: true, moved };
+      return { index, action: command.action, dispatched: true, moved: scrollPage(run.snapshot.scrollBoundary, command.direction, command.distance) };
     } else if (command.action === 'press') press(run, command.key, approvedGuard);
     // waitFor asserts the referenced element is visible and available in this snapshot.
 
     return { index, action: command.action, id: command.id, dispatched: true };
+  }
+  function scrollPage(boundary, direction, pixels) {
+    let start = pageFocus();
+    while (start?.shadowRoot?.activeElement) start = start.shadowRoot.activeElement;
+    const ancestors = [];
+    for (let current = start; current; current = current.assignedSlot || current.parentElement || current.getRootNode().host) {
+      ancestors.push(current);
+      if (current === boundary) break;
+    }
+    if (boundary && !ancestors.includes(boundary)) ancestors.splice(0, ancestors.length, boundary);
+    // Search steps overlap the previous view so small nested scroll areas do not skip rows.
+    const distance = height => (direction === 'down' ? 1 : -1) * (pixels ?? Math.max(1, Math.min(600, Math.floor(height * 0.8))));
+    let moved = false;
+    for (const element of ancestors) {
+      if (element === document.scrollingElement || !/^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)) continue;
+      const before = element.scrollTop;
+      element.scrollBy({ top: distance(element.clientHeight), behavior: 'instant' });
+      moved = before !== element.scrollTop;
+      if (moved) break;
+    }
+    if (!moved && !boundary) {
+      const before = window.scrollY;
+      window.scrollBy({ top: distance(innerHeight), behavior: 'instant' });
+      moved = before !== window.scrollY;
+    }
+    return moved;
   }
   const normalize = (text) => text.replace(/\r\n?/g, '\n');
   function plainText(node) {
@@ -446,5 +677,5 @@
       requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timeout); resolve(); }));
     });
   }
-  globalThis.RelayPage = Object.freeze({ capture, validate, validateNavigation, prepareConfirmation, confirmationStatus, clearConfirmation, cancelWait, execute, verifyEdit, logResponse, logRequest, settle, viewState, setUIHidden });
+  globalThis.RelayPage = Object.freeze({ capture, validate, validateNavigation, prepareConfirmation, confirmationStatus, clearConfirmation, cancelWait, execute, verifyEdit, historyState, linkTransition, traverseBack, logResponse, logRequest, settle, viewState, setUIHidden });
 })();

@@ -1,5 +1,5 @@
 const fixture = document.querySelector('#fixture');
-document.querySelector('#run').addEventListener('click', () => {
+document.querySelector('#run').addEventListener('click', async () => {
   const results = [];
   const test = (name, fn) => { try { fn(); results.push({ name, pass: true }); } catch (error) { results.push({ name, pass: false, error: error.message }); } };
   const assert = (value, message) => { if (!value) throw new Error(message); };
@@ -82,6 +82,7 @@ document.querySelector('#run').addEventListener('click', () => {
     const run = setup();
     rejects(() => RelayPage.validate(run.snapshotId, 'relay.switchTab("t2");'));
     rejects(() => RelayPage.validate(run.snapshotId, 'relay.openTab("https://example.com/");'));
+    rejects(() => RelayPage.validate(run.snapshotId, 'relay.back();'));
   });
   test('Captured links retain provenance and reject changed, hidden or detached destinations', () => {
     for (const mutate of [node => { node.href = 'https://changed.test/'; }, node => { node.hidden = true; }, node => node.remove()]) {
@@ -92,6 +93,66 @@ document.querySelector('#run').addEventListener('click', () => {
       mutate(fixture.querySelector('a'));
       rejects(() => RelayPage.validateNavigation(run.snapshotId, 'https://destination.test/'));
     }
+  });
+  const runRecovery = (script) => {
+    const { snapshotId } = RelayPage.capture();
+    RelayPage.validate(snapshotId, script);
+    return RelayPage.execute(snapshotId, 0);
+  };
+  const recoveryTest = async (name, fn) => {
+    try { await fn(); results.push({ name, pass: true }); }
+    catch (error) { results.push({ name, pass: false, error: error.message }); }
+  };
+  await recoveryTest('Page waits report delayed results, settling and timeout', async () => {
+    fixture.innerHTML = '<button>Search</button>';
+    setTimeout(() => fixture.insertAdjacentHTML('beforeend', '<p role="status">Results loaded</p>'), 120);
+    assert((await runRecovery('relay.waitForPage("changed", 1500);')).recoveryResult === 'Visible page context changed', 'Delayed status was missed');
+    assert((await runRecovery('relay.waitForPage("settled", 1500);')).recoveryResult === 'Page settled', 'Stable page did not settle');
+    assert((await runRecovery('relay.waitForPage("changed", 500);')).recoveryResult === 'Page wait timed out', 'Missing timeout result');
+  });
+  await recoveryTest('Overlay wait reports a closing modal and cancellation interrupts a page wait', async () => {
+    fixture.innerHTML = '<dialog><button>Loading</button></dialog>';
+    const modal = fixture.querySelector('dialog');
+    modal.showModal();
+    setTimeout(() => modal.close(), 120);
+    assert((await runRecovery('relay.waitForPage("overlayGone", 1500);')).recoveryResult === 'Blocking overlay disappeared', 'Closing modal was missed');
+    const waiting = runRecovery('relay.waitForPage("changed", 5000);');
+    setTimeout(() => RelayPage.cancelWait(), 120);
+    await waiting.then(() => { throw new Error('Wait completed after cancellation'); },
+      (error) => assert(error.message === 'Wait cancelled.', 'Incorrect cancellation result'));
+  });
+  await recoveryTest('Overlay wait detects a full-screen mask without a dialog role', async () => {
+    fixture.innerHTML = '<button>Retry</button><div aria-hidden="true" style="position:fixed;inset:0;background:#3338;z-index:9999"></div>';
+    const mask = fixture.lastElementChild;
+    assert(RelayPage.capture().blockingOverlay, 'Missing viewport-blocking mask');
+    setTimeout(() => mask.remove(), 120);
+    assert((await runRecovery('relay.waitForPage("overlayGone", 1500);')).recoveryResult === 'Blocking overlay disappeared', 'Closing mask was missed');
+  });
+  await recoveryTest('Find searches an active scroll area and observes a rerendered control without clicking it', async () => {
+    fixture.innerHTML = '<dialog aria-label="Items" style="height:125px;overflow:auto"><input aria-label="Filter"><div style="height:135px"></div><button>Placeholder</button><div style="height:300px"></div></dialog>';
+    const modal = fixture.querySelector('dialog');
+    modal.showModal();
+    const oldSnapshot = RelayPage.capture();
+    assert(!oldSnapshot.snapshotText.includes('Load more'), 'The control must start outside the observation');
+    let clicked = false;
+    modal.addEventListener('scroll', () => {
+      const old = modal.querySelector('button');
+      old.outerHTML = '<button>Load more</button>';
+      modal.querySelector('button').onclick = () => clicked = true;
+    }, { once: true });
+    assert((await runRecovery('relay.findControl("Load more", "button", 3);')).recoveryResult === 'Found Load more', 'Did not find the rerendered target');
+    const fresh = RelayPage.capture();
+    assert(fresh.snapshotId !== oldSnapshot.snapshotId && /\[e\d+\] button "Load more"/.test(fresh.snapshotText) && !clicked, 'Find must return to planning with a fresh reference and no activation');
+    assert(scrollY === 0 && modal.scrollTop > 0, 'Find scrolled outside the active area');
+    modal.close();
+  });
+  await recoveryTest('Find reports duplicate names and stops at the supplied scroll limit', async () => {
+    fixture.innerHTML = '<button>Load more</button><button>Load more</button><div style="height:300vh"></div>';
+    assert((await runRecovery('relay.findControl("Load more", "button", 3);')).recoveryResult === 'Multiple matches for Load more', 'Duplicates were not reported');
+    assert(scrollY === 0, 'Find scrolled before inspecting the current viewport');
+    assert((await runRecovery('relay.findControl("Missing", "button", 1);')).recoveryResult === 'Reached search limit for Missing', 'Exhausted search was not reported');
+    assert(scrollY <= innerHeight, 'Find scrolled more than once');
+    scrollTo(0, 0); fixture.replaceChildren();
   });
   const list = document.querySelector('#results'); list.replaceChildren();
   for (const result of results) { const item = document.createElement('li'); item.className = result.pass ? 'pass' : 'fail'; item.textContent = `${result.pass ? 'PASS' : 'FAIL'}: ${result.name}${result.error ? ': ' + result.error : ''}`; list.append(item); }
