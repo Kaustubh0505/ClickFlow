@@ -89,7 +89,12 @@
         const id = crypto.randomUUID();
         const cleanup = () => { signal.removeEventListener('abort', abort); view.clarification = null; destination = null; emit(); };
         const abort = () => { cleanup(); reject(new Error('Task cancelled.')); };
-        destination = { id, answer(url, remember) {
+        destination = { id, answer(url, remember, choiceIndex) {
+          if (request.selectTab && (choiceIndex !== undefined || !request.allowAddress)) {
+            if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= Math.min(50, choices.length)) throw new Error('Choose an available destination.');
+            uiRevision++; cleanup(); resolve(choiceIndex);
+            return;
+          }
           const checked = RelayDestinations.address(url);
           if (!checked) throw new Error('Enter a valid HTTP(S) address.');
           if (remember) RelayDestinations.remember(request.name, checked);
@@ -99,9 +104,9 @@
         signal.addEventListener('abort', abort, { once: true }); emit();
       });
     }
-    function answerDestination(id, url, remember = false) {
+    function answerDestination(id, url, remember = false, choiceIndex) {
       if (!destination || destination.id !== id) throw new Error('This destination question has expired.');
-      destination.answer(url, remember);
+      destination.answer(url, remember, choiceIndex);
     }
     return { ready, start, stop, askDestination, answerDestination,
       reviewConnected: () => reviewWake?.(),

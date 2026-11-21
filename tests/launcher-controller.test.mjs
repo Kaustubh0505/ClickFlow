@@ -47,7 +47,7 @@ test('Two surfaces share one task; duplicate requests and concurrent starts neve
   assert.equal((await h.controller.start(task)).duplicate, true);
   await assert.rejects(h.controller.start({ ...task, requestId: 'request-2' }), /already running/);
   assert.equal(h.calls.length, 1); assert.equal(h.intervals.size, 1);
-  h.progress({ running: true, status: 'Generating next action', step: 2, completed: [{ command: 'relay.click("e1");', outcome: 'dispatched' }] });
+  h.progress({ running: true, status: 'Generating action', step: 2, completed: [{ command: 'relay.click("e1");', outcome: 'dispatched' }] });
   assert.equal(h.controller.state().execution.step, 2);
   h.finish(); await tick(); assert.equal(h.intervals.size, 0);
   assert.equal(h.controller.state().execution.running, false);
@@ -82,7 +82,7 @@ test('Destination clarification waits locally, validates responses, and aborts w
   await assert.rejects(next, /cancelled/); assert.equal(h.controller.state().clarification, null);
 });
 test('Expressions represent execution state without claiming clicks are verified success', () => {
-  for (const [status, mood] of [['Generating next action', 'thinking'], ['Running', 'working'], ['Awaiting confirmation', 'waiting'], ['Blocked', 'concerned'], ['Model reports complete', 'happy']]) assert.equal(expressionFor({ status, running: true }), mood);
+  for (const [status, mood] of [['Generating action', 'thinking'], ['Running', 'working'], ['Awaiting confirmation', 'attentive'], ['Blocked', 'concerned'], ['Model reports complete', 'happy']]) assert.equal(expressionFor({ status, running: true }), mood);
   assert.equal(expressionFor({ status: 'Stopped', detail: 'Stopped by user.' }), 'idle');
   assert.equal(expressionFor(null), 'idle');
   assert.equal(constrain(-900, 300), -300); assert.equal(constrain(42, 300), 0);
