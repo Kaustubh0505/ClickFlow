@@ -2,7 +2,7 @@
 
 **Describe a browser task. Follow its progress in Chrome’s side panel.**
 
-ClickFlow is a Chrome extension that uses Google Gemini or OpenRouter to perform supported browser actions. It reads a compact view of the current page, asks the model for one action, validates and executes it, then observes the updated page before deciding what to do next.
+ClickFlow is a Chrome extension that uses Google Gemini, OpenRouter, or Groq to perform supported browser actions. It reads a compact view of the current page, asks the model for one action, validates and executes it, then observes the updated page before deciding what to do next.
 
 A glowing violet cursor shows where ClickFlow is acting. Tasks, progress, command history, questions, and approvals appear in the side panel.
 
@@ -30,9 +30,9 @@ Supported behavior depends on the controls the website exposes. ClickFlow uses s
 
 - Google Chrome 116 or newer.
 - Node.js 22.9 or newer and npm.
-- An API key for Google Gemini or OpenRouter, with access to a suitable model supporting text and images.
+- An API key for Google Gemini, OpenRouter, or Groq, with access to a suitable model supporting text and images.
 
-The default extension connects to the ClickFlow Cloudflare Worker. Open **Settings**, choose your provider, paste its API key and select **Save for this session**. Developers can also build a local-server edition. Opening the localhost UI alone provides a preview; browser actions require the installed extension.
+The default extension connects to the ClickFlow Cloudflare Worker. Open **Settings**, choose your provider, paste its API key and select **Save on this device**. Developers can also build a local-server edition. Opening the localhost UI alone provides a preview; browser actions require the installed extension.
 
 ## Getting started
 
@@ -57,7 +57,7 @@ The build creates the unpacked extension in `dist/clickflow`. This folder exclud
 
 ### 3. Configure a provider
 
-For the default build, paste your key under **Settings → Model provider** and select **Save for this session**. You can now use ClickFlow on an authorized webpage. The Worker must allow the ID shown in Chrome.
+For the default build, paste your key under **Settings → Model provider** and select **Save on this device**. You can now use ClickFlow on an authorized webpage. The Worker must allow the ID shown in Chrome.
 
 #### Optional local-server setup
 
@@ -99,7 +99,7 @@ The server listens on loopback at **http://127.0.0.1:3000**. Restart it after ch
 
 1. In Chrome, open [the local search demo](http://127.0.0.1:3000/demo.html).
 2. Click ClickFlow’s toolbar icon to open the side panel and authorize the page.
-3. Open **Settings → Model provider** and choose OpenRouter or Google Gemini (direct).
+3. Open **Settings → Model provider** and choose OpenRouter, Google Gemini (direct), or Groq.
 4. Enter: **Search for wireless headphones using the Search products field and Search button. Then click Say hello once.**
 5. Run the task and watch its progress.
 
@@ -172,7 +172,7 @@ The packaged offscreen audio document uses Chrome's `offscreen` permission and c
 
 ## Cloudflare Worker distribution
 
-The hosted build lets users install ClickFlow, select a provider in Settings, and save their own key for the browser session. The extension sends that key to your Worker with each model request. The Worker forwards the task and page context to the selected provider. Provider quotas and billing apply to the user's account. The Worker uses no database. Keep request-header and body logging disabled.
+The hosted build lets users install ClickFlow, select a provider in Settings, and save their own key in this Chrome profile until they select Forget key or uninstall ClickFlow. The extension sends that key to your Worker with each model request. The Worker forwards the task and page context to the selected provider. Provider quotas and billing apply to the user's account. The Worker uses no database. Keep request-header and body logging disabled.
 
 From the repository root, maintainers can package the Worker with `npx wrangler deploy --config cloudflare/wrangler.jsonc --dry-run`. To publish, use the actual ID of the extension that users will install:
 
