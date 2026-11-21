@@ -9,20 +9,23 @@ let toastTimer;
 const preferenceStorage = globalThis.ClickFlowStorage || localStorage;
 const extension = globalThis.RelayExtension;
 const providerSettings = RelayProviders.create({ preview: !extension, isBusy: () => Boolean(extension?.busy), onChange: () => renderProviderSettings() });
-let execution = null;
+let execution = null, voicePhase = 'idle';
+let connectionTest;
 function renderProviderSettings() {
   const state = providerSettings.state(), selected = providerSettings.selection();
   $('#model-provider').value = state.selected;
   $('#model-provider').disabled = Boolean(extension?.busy);
+  $('#connection-check').hidden = !extension;
+  $('#test-connection').disabled = Boolean(extension?.busy || connectionTest);
   const cloud = globalThis.ClickFlowCloud;
   $('#cloud-key-settings').hidden = !cloud;
   $('#connect-provider').hidden = !cloud || selected.configured || Boolean(extension?.busy);
   $('label[for="cloud-key"]').textContent = selected.name + ' API key';
   for (const id of ['cloud-key', 'save-cloud-key', 'forget-cloud-key']) $('#' + id).disabled = Boolean(extension?.busy);
-  const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
-  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
+  const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY', groq: 'GROQ_API_KEY' }[selected.id];
+  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || (selected.unavailable ? 'Groq requires an updated ClickFlow backend.' : '') || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
   if (extension) {
-    $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
+    $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter', groq: 'Groq' }[selected.id];
     $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
     $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to ten commands. Provider quotas apply.`;
     $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
@@ -79,12 +82,11 @@ function switchView(view) {
 function setContext(enabled) {
   contextEnabled = enabled;
   $('#context-toggle').setAttribute('aria-checked', String(enabled));
-  $('#context-chip').hidden = !enabled;
 }
 function updateInput() {
   const input = $('#task-input');
   if (input.value.length > 2000) input.value = input.value.slice(0, 2000);
-  $('#send-button').disabled = !input.value.trim() || Boolean(extension?.busy) || Boolean(extension && !providerSettings.ready);
+  $('#send-button').disabled = ['requesting', 'recording', 'transcribing'].includes(voicePhase) || !input.value.trim() || Boolean(extension?.busy) || Boolean(extension && !providerSettings.ready);
   $('#character-count').hidden = input.value.length < 1800;
   $('#character-count').textContent = `${input.value.length}/2000`;
 }
@@ -128,40 +130,65 @@ function planSteps(prompt) {
 function renderExecution() {
   const root = $('#plan-view'); root.replaceChildren();
   root.setAttribute('aria-label', 'Task execution');
-  root.append(element('div', 'task-bubble', currentTask.prompt), element('h2', '', `${execution.step ? `Step ${execution.step}: ` : ''}${execution.status}`));
+  const heading = element('h2', '', `${execution.step ? `Step ${execution.step}: ` : ''}${execution.status}`);
+  if (execution.running && ['Generating action', 'Replanning'].includes(execution.status)) {
+    const dots = element('span', 'thinking-dots');
+    dots.setAttribute('aria-hidden', 'true');
+    dots.append(element('span'), element('span'), element('span'));
+    heading.append(dots);
+  }
+  root.append(element('div', 'task-bubble', currentTask.prompt), heading);
   if (execution.running) {
     const stop = element('button', 'execution-stop', 'Stop task');
     stop.type = 'button'; stop.addEventListener('click', () => extension.stop()); root.append(stop);
   }
-  const detail = element('p', 'plan-description', execution.detail || '');
+  const detail = element('p', 'plan-description', RelayScript.displayMessage(execution.detail, execution.status));
   detail.setAttribute('role', 'status'); root.append(detail);
+  if (execution.running && execution.retryId) {
+    const retry = element('button', 'secondary-button', 'Retry this step');
+    retry.onclick = () => extension.retry(execution.retryId).catch(error => notify(error.message));
+    root.append(retry);
+  }
   if (execution.confirmation) {
     const review = execution.confirmation, card = element('section', 'confirmation-card');
     card.setAttribute('aria-label', 'Review proposed action');
     const categories = { send: 'Send a message', delete: 'Delete', publish: 'Publish', purchase: 'Purchase', submit: 'Submit a form', action: 'Proposed action' };
-    card.append(element('h3', '', categories[review.category] || 'Proposed action'), element('p', '', `${review.title} · ${review.origin}`), element('p', '', `Target: ${review.target}`), element('p', '', review.reason), element('p', 'plan-notice', 'Review the details on the website: recipients/content, deletion targets, publishing details or purchase totals. ClickFlow has not verified the complete transaction details.'));
+    card.append(element('h3', '', categories[review.category] || 'Proposed action'), element('p', '', `${review.title} · ${review.origin}`), element('p', '', `Target: ${review.target}`), element('p', '', RelayScript.displayMessage(review.reason, 'Review the proposed action before continuing.')), element('p', 'plan-notice', 'Review the details on the website: recipients/content, deletion targets, publishing details or purchase totals. ClickFlow has not verified the complete transaction details.'));
     const labels = { send: 'Confirm and send', delete: 'Confirm deletion', publish: 'Confirm publishing', purchase: 'Confirm purchase', submit: 'Confirm submission', action: 'Confirm action' };
     const approve = element('button', 'primary-button', labels[review.category] || 'Confirm action'); approve.type = 'button';
-    approve.addEventListener('click', event => { if (!event.isTrusted) return; approve.disabled = true; extension.confirm(review.id); });
+    approve.addEventListener('click', async event => {
+      if (!event.isTrusted) return;
+      approve.disabled = true;
+      try {
+        if (await extension.confirm(review.id) === false) approve.disabled = false;
+      } catch (error) {
+        approve.disabled = false;
+        notify(error.message);
+      }
+    });
     const reject = element('button', 'execution-stop', 'Cancel'); reject.type = 'button';
     reject.addEventListener('click', event => { if (event.isTrusted) extension.reject(review.id); });
+    if (review.notice) {
+      const notice = element('p', 'plan-notice', review.notice);
+      notice.setAttribute('role', 'status');
+      card.append(notice);
+    }
     card.append(approve, reject); root.append(card);
   }
-  if (execution.recoveryReason && execution.recoveryReason !== execution.detail) root.append(element('p', 'plan-notice', `Recovery reason: ${execution.recoveryReason}`));
+  if (execution.recoveryReason && execution.recoveryReason !== execution.detail) root.append(element('p', 'plan-notice', `Recovery reason: ${RelayScript.displayMessage(execution.recoveryReason, 'The proposed action needs another attempt.')}`));
   if (execution.recoveryAttempts?.length) {
     root.append(element('h3', 'execution-label', 'Recovery attempts'));
     const attempts = element('ol', 'execution-list');
-    for (const attempt of execution.recoveryAttempts) attempts.append(element('li', '', `Attempt ${attempt.attempt}${attempt.inputMode ? ` · ${attempt.inputMode === 'dom' ? 'DOM only' : 'DOM + screenshot'}` : ''}: ${attempt.message}${attempt.action ? ` · Rejected: ${attempt.action}` : ''}`));
+    for (const attempt of execution.recoveryAttempts) attempts.append(element('li', '', `Attempt ${attempt.attempt}${attempt.inputMode ? ` · ${attempt.inputMode === 'dom' ? 'DOM only' : 'DOM + screenshot'}` : ''}: ${RelayScript.displayMessage(attempt.message, 'The proposed action could not run.')}`));
     root.append(attempts);
   }
-  if (execution.script) root.append(element('pre', 'execution-script', execution.script));
-  if (execution.completed?.length) {
-    root.append(element('h3', 'execution-label', 'Dispatched commands'));
+  const commands = execution.completed || [];
+  if (commands.length) {
+    root.append(element('h3', 'execution-label', 'Progress'));
     const list = element('ol', 'execution-list');
-    for (const command of execution.completed) list.append(element('li', '', `${command.command || command.action} — ${command.outcome || 'dispatched'}${command.editVerified === true ? ' · text verified' : ''}${command.target ? ` · ${command.target}` : ''}`));
+    for (const command of commands) list.append(element('li', '', RelayScript.progressLabel(command, command.target, true)));
     root.append(list);
   }
-  if (execution.pending) root.append(element('p', 'plan-notice', `${execution.pending.action}("${execution.pending.id}") has no confirmed dispatch result yet.`));
 }
 function renderPlan() {
   if (extension && execution) { renderExecution(); return; }
@@ -221,39 +248,48 @@ $('#activity-tab').addEventListener('click', () => switchView('activity'));
 $('#new-task').addEventListener('click', newTask);
 $('.brand').addEventListener('click', (event) => { event.preventDefault(); newTask(); });
 $('#context-toggle').addEventListener('click', () => setContext(!contextEnabled));
-$('#remove-context').addEventListener('click', () => { setContext(false); $('#task-input').focus(); });
 document.querySelectorAll('.starter').forEach((button) => button.addEventListener('click', () => fillPrompt(button.dataset.prompt)));
 $('#task-input').addEventListener('input', updateInput);
 const voiceButton = $('#voice-button'), voiceStatus = $('#voice-status'), voiceCancel = $('#voice-cancel');
-let voiceRecognition = null, voiceTranscript = '', voiceCancelled = false;
-function resetVoice() { voiceRecognition = null; voiceButton.setAttribute('aria-label', 'Start voice input'); voiceButton.title = 'Speak a task'; voiceButton.classList.remove('recording'); voiceCancel.hidden = true; }
-voiceCancel.addEventListener('click', () => { if (!voiceRecognition) return; voiceCancelled = true; voiceRecognition.abort(); voiceStatus.textContent = 'Voice input cancelled.'; resetVoice(); });
-voiceButton.addEventListener('click', () => {
-  if (voiceRecognition) { voiceStatus.textContent = 'Finishing transcription…'; voiceRecognition.stop(); return; }
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) { voiceStatus.textContent = 'Voice input is unavailable in this Chrome session.'; return; }
-  voiceTranscript = ''; voiceCancelled = false;
-  const recognition = new Recognition(); voiceRecognition = recognition;
-  recognition.lang = navigator.language || 'en-US'; recognition.continuous = false; recognition.interimResults = true;
-  voiceButton.setAttribute('aria-label', 'Stop listening and run task'); voiceButton.title = 'Stop listening and run task'; voiceButton.classList.add('recording'); voiceCancel.hidden = false; voiceStatus.textContent = 'Listening…';
-  recognition.onresult = event => { let interim=''; for (let i=event.resultIndex;i<event.results.length;i++) { if (event.results[i].isFinal) voiceTranscript += event.results[i][0].transcript; else interim += event.results[i][0].transcript; } voiceStatus.textContent = `Listening… ${voiceTranscript}${interim}`; };
-  recognition.onerror = event => { voiceStatus.textContent = event.error === 'not-allowed' ? 'Microphone permission was denied.' : 'Voice recognition failed. Please try again.'; voiceCancelled = true; };
-  recognition.onend = () => {
-    resetVoice();
-    const text = voiceTranscript.trim();
-    if (!voiceCancelled && text) { $('#task-input').value = text.slice(0,2000); updateInput(); voiceStatus.textContent = 'Starting task…'; $('#task-form').requestSubmit(); }
-    else if (!voiceCancelled) voiceStatus.textContent = 'No speech recognized.';
-  };
-  try { recognition.start(); } catch { voiceRecognition = null; voiceStatus.textContent = 'Could not start voice input.'; }
+const voice = ClickFlowVoice.create({
+  base: globalThis.ClickFlowCloud?.base,
+  onState({ phase, message }) {
+    voicePhase = phase;
+    const recording = phase === 'recording';
+    voiceStatus.textContent = message;
+    voiceButton.setAttribute('aria-label', recording ? 'Stop recording' : 'Start voice input');
+    voiceButton.title = recording ? 'Stop recording' : ClickFlowVoice.micTitle();
+    voiceButton.classList.toggle('recording', recording);
+    voiceButton.setAttribute('aria-pressed', String(recording));
+    voiceButton.disabled = ['requesting', 'transcribing'].includes(phase);
+    voiceCancel.hidden = !['requesting', 'recording', 'transcribing'].includes(phase);
+    updateInput();
+  },
+  onText(text) {
+    const input = $('#task-input');
+    input.value = ClickFlowVoice.appendDraft(input.value, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  },
 });
+voiceCancel.addEventListener('click', () => voice.cancel());
+voiceButton.addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  if (voicePhase === 'recording') voice.stop();
+  else if (!extension?.busy) voice.start();
+});
+voiceButton.title = ClickFlowVoice.micTitle();
+const unbindVoiceShortcut = voice.bindShortcut(() => Boolean(extension && !extension.busy));
+addEventListener('pagehide', () => { unbindVoiceShortcut(); voice.cancel(); });
+extension?.subscribe?.(shared => { if (shared.execution?.running) voice.cancel(); });
 $('#task-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && preferences.enterToSend) {
-    event.preventDefault(); if ($('#task-input').value.trim()) $('#task-form').requestSubmit();
+    event.preventDefault(); if (!event.repeat && !$('#send-button').disabled) $('#task-form').requestSubmit();
   }
 });
 $('#task-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const prompt = $('#task-input').value.trim(); if (!prompt || extension?.busy) return;
+  const prompt = $('#task-input').value.trim(); if (!prompt || extension?.busy || ['requesting', 'recording', 'transcribing'].includes(voicePhase)) return;
   if (extension && !providerSettings.ready) { notify('Open Settings to configure the selected provider or check your connection.'); return; }
   const provider = providerSettings.selection().id;
   currentTask = { id: crypto.randomUUID(), prompt, context: contextEnabled, createdAt: Date.now() };
@@ -286,6 +322,64 @@ $('#enter-to-send').addEventListener('change', (event) => {
   preferences.enterToSend = event.target.checked;
   try { preferenceStorage.setItem('relay-ui-enter-to-send', String(preferences.enterToSend)); } catch { /* Session preference still works. */ }
 });
+const clearConnectionTest = () => {
+  connectionTest?.abort();
+  connectionTest = null;
+  $('#connection-results').replaceChildren();
+  renderProviderSettings();
+};
+$('#settings-dialog').addEventListener('close', clearConnectionTest);
+$('#test-connection').addEventListener('click', async () => {
+  if (connectionTest || extension?.busy) return;
+  const controller = new AbortController();
+  connectionTest = controller;
+  renderProviderSettings();
+  const results = $('#connection-results');
+  results.replaceChildren();
+  const stage = text => {
+    const item = element('li', '', text);
+    results.append(item);
+    return item;
+  };
+  const cloud = globalThis.ClickFlowCloud;
+  const base = cloud?.base || 'http://127.0.0.1:3000';
+  const backend = cloud ? 'Worker' : 'Local server';
+  const reach = stage(backend + ' · checking');
+  const auth = stage('Extension authorization · pending');
+  const model = stage('Model response · pending');
+  const provider = providerSettings.selection().id;
+  let current = reach;
+  const timer = setTimeout(() => controller.abort(), 125000);
+  try {
+    const options = { method: 'POST', redirect: 'error', signal: controller.signal, cache: 'no-store' };
+    const config = await fetch(base + '/api/llm/config?version=2', options);
+    reach.textContent = backend + ' reachable';
+    current = auth;
+    if (!config.ok) throw Error('Configuration request returned HTTP ' + config.status + '. Check the extension ID.');
+    const metadata = await config.json();
+    const selected = metadata.providers?.find(item => item.id === provider);
+    auth.textContent = 'Extension authorized';
+    current = model;
+    if (!selected) throw Error(provider === 'groq' ? 'Groq requires an updated ClickFlow backend.' : 'Invalid provider configuration.');
+    if (!(cloud ? await cloud.hasKey(provider) : selected.configured)) throw Error('Save a provider key first.');
+    model.textContent = 'Model response · checking';
+    const snapshotId = crypto.randomUUID();
+    const reply = await fetch(base + '/api/llm/script', { ...options,
+      headers: { 'Content-Type': 'application/json', ...(await cloud?.headers(provider)) },
+      body: JSON.stringify({ provider, snapshotId, task: 'Report done if the connection test page is ready.', snapshotText: 'page "Connection test"\n[e1] button "Ready"', history: [] })
+    });
+    const body = await reply.json();
+    if (!reply.ok || body.error) throw Error(body.error || 'HTTP ' + reply.status);
+    if (body.snapshotId !== snapshotId) throw Error('Unexpected test response.');
+    RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason });
+    model.textContent = selected.model + ' responded';
+  } catch (error) {
+    current.textContent = current.textContent.split(' · ')[0] + ' · ' + (controller.signal.aborted ? 'Test cancelled or timed out.' : error.message);
+  } finally {
+    clearTimeout(timer);
+    if (connectionTest === controller) { connectionTest = null; renderProviderSettings(); }
+  }
+});
 for (const action of ['save', 'forget']) {
   $('#' + action + '-cloud-key').addEventListener('click', async () => {
     if (!globalThis.ClickFlowCloud || extension?.busy) return;
@@ -294,6 +388,7 @@ for (const action of ['save', 'forget']) {
     if (action === 'save' && !key) return notify('Enter your provider key.');
     try {
       await ClickFlowCloud.save(providerSettings.selection().id, key);
+      notify(key ? 'API key saved on this device.' : 'API key forgotten.');
       input.value = '';
       await providerSettings.refresh();
       extension?.refreshConfig();
@@ -301,9 +396,11 @@ for (const action of ['save', 'forget']) {
   });
 }
 $('#settings-dialog').addEventListener('close', () => { $('#cloud-key').value = ''; });
-$('#model-provider').addEventListener('change', () => { $('#cloud-key').value = ''; });
 $('#model-provider').addEventListener('change', (event) => {
-  try { providerSettings.select(event.target.value); } catch (error) { notify(error.message); renderProviderSettings(); }
+  const selected = event.target.value;
+  $('#cloud-key').value = '';
+  clearConnectionTest();
+  try { providerSettings.select(selected); } catch (error) { notify(error.message); renderProviderSettings(); }
 });
 function openKeySettings() {
   if (!$('#settings-dialog').open) $('#settings-open').click();
@@ -351,7 +448,7 @@ if (extension) {
     $('#enable-automatic-access').textContent = enabled ? 'Disable automatic continuation' : 'Enable automatic continuation';
     $('#enable-automatic-access').setAttribute('aria-pressed', String(enabled));
     $('#enable-automatic-access').disabled = Boolean(extension.busy);
-    $('#automatic-access-status').textContent = enabled ? 'Enabled. ClickFlow can continue on new website tabs.' : 'Disabled. New destinations may require a toolbar click.';
+    $('#automatic-access-status').textContent = enabled ? 'Enabled. The floating bot follows you across supported website tabs.' : 'Disabled. Click the ClickFlow toolbar icon on a new tab to open the bot.';
   }
   $('#enable-automatic-access').addEventListener('click', async () => {
     if (extension.busy) return;
@@ -376,7 +473,6 @@ if (extension) {
   $('#plan-view').setAttribute('aria-live', 'polite');
   $('.context-label').textContent = 'Active tab';
   $('#context-toggle').hidden = true;
-  $('#remove-context').hidden = true;
   $('#activity-tab').hidden = true;
   const starts = document.querySelectorAll('.starter');
   const examples = [
@@ -393,11 +489,9 @@ if (extension) {
       const tab = await extension.activeTab();
       $('.page-info > span').textContent = tab.title || 'Active page';
       $('.page-info small').textContent = new URL(tab.url).hostname;
-      $('#context-chip > span').textContent = new URL(tab.url).hostname;
     } catch {
       $('.page-info > span').textContent = 'Select a page';
       $('.page-info small').textContent = 'Click ClickFlow in the Chrome toolbar';
-      $('#context-chip > span').textContent = 'Active page required';
     }
   }
   chrome.tabs.onActivated.addListener(refreshTarget);
@@ -422,7 +516,7 @@ if (extension?.subscribe) {
       const pending = shared.clarification, controller = new AbortController();
       question = { id: pending.id, controller };
       RelayDestinations.prompt(pending.request, pending.choices, controller.signal)
-        .then(url => extension.answerDestination(pending.id, url))
+        .then(value => typeof value === 'number' ? extension.answerDestination(pending.id, undefined, false, value) : extension.answerDestination(pending.id, value))
         .catch(error => { if (!controller.signal.aborted) { extension.stop(); notify(error.message); } });
     }
   });
@@ -445,6 +539,7 @@ if (extension) {
     button.disabled = true;
     try {
       await ClickFlowStorage.setItem('clickflow-composer-draft', document.getElementById('task-input').value);
+      voice.cancel();
       await extension.switchToBot();
     } catch (error) { notify(error.message); }
     finally { button.disabled = false; }

@@ -20,7 +20,7 @@
       }
       if (!probe?.documentId) throw failure('LAUNCHER_INJECTION_FAILED', 'The destination document could not be identified.');
       if (connected(tab.id, probe.documentId)) {
-        await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [probe.documentId] }, func: () => globalThis.ClickFlowPageUI?.show() });
+        await check();
         return { tabId: tab.id, documentId: probe.documentId };
       }
       const key = tab.id + ':' + probe.documentId;

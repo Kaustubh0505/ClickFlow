@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClickFlow \u2014 Browser assistant",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Generate and execute supported browser actions using OpenRouter, Google Gemini with compact page context.",
   "minimum_chrome_version": "116",
   "permissions": [

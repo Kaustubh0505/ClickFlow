@@ -1,6 +1,6 @@
 /* Runs only in the top-frame isolated world after activeTab authorization. */
 (() => {
-  if (globalThis.ClickFlowLauncherHost) { ClickFlowLauncherHost.show(); return; }
+  if (globalThis.ClickFlowLauncherHost) return;
   const host = document.createElement('div'), shadow = host.attachShadow({ mode: 'closed' });
   host.setAttribute('popover', 'manual');
   host.style.cssText = 'all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;overflow:visible;z-index:2147483647;width:284px;height:218px;display:block;color-scheme:light;';
@@ -9,7 +9,7 @@
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:light;';
   shadow.append(frame);
   frame.addEventListener('load', place);
-  let x = 0, y = 0, height = 218, dismissed = false, hidden = false, token, drag = null, busy = false;
+  let x = 0, y = 0, height = 218, dismissed = true, hidden = false, token, drag = null, busy = false;
   let lastFocus = document.activeElement, restoreTimer;
   const owns = node => Boolean(node && (node === host || node === shadow || node === frame || node.getRootNode?.() === shadow));
   const area = () => ({ left: visualViewport?.offsetLeft || 0, top: visualViewport?.offsetTop || 0,
@@ -25,12 +25,12 @@
     frame.contentWindow?.postMessage({ type: 'clickflow:layout', geometry }, new URL(chrome.runtime.getURL('/')).origin);
   }
 
-  function show() {
-    dismissed = false;
+  function mount() {
     if (!host.isConnected) document.documentElement.append(host);
     try { if (!host.matches(':popover-open')) host.showPopover(); } catch { /* Fixed-position fallback for older hosts. */ }
     place();
   }
+  function show() { dismissed = false; mount(); }
   function restoreFocus() {
     if (owns(document.activeElement) && lastFocus?.isConnected && !owns(lastFocus)) lastFocus.focus?.({ preventScroll: true });
   }
@@ -58,7 +58,7 @@
     if (!event.isTrusted || event.source !== frame.contentWindow || event.origin !== `chrome-extension://${chrome.runtime.id}` || !message) return;
     if (message.type === 'size' && Number.isFinite(message.height)) { height = Math.max(110, Math.min(650, message.height)); place(); }
     if (message.type === 'busy') busy = message.value === true;
-    if (message.type === 'hide' && !busy) { dismissed = true; place(); restoreFocus(); }
+    if (message.type === 'hide' && (!busy || message.force === true)) { dismissed = true; place(); restoreFocus(); }
     if (message.type === 'drag-start' && Number.isFinite(message.x) && Number.isFinite(message.y)) drag = { x, y, screenX: message.x, screenY: message.y };
     if (message.type === 'drag-move' && drag && Number.isFinite(message.x) && Number.isFinite(message.y)) {
       x = drag.x + message.x - drag.screenX; y = drag.y + message.y - drag.screenY; place();
@@ -82,6 +82,6 @@
     x = Number.isFinite(saved?.x) ? bounds.left + saved.x * bounds.width + (saved.version === 2 ? 0 : 142) : bounds.left + bounds.width - 70;
     y = Number.isFinite(saved?.y) ? bounds.top + saved.y * bounds.height + (saved.version === 2 ? 0 : 52) : bounds.top + bounds.height - 210;
     frame.src = chrome.runtime.getURL(`launcher.html#token=${encodeURIComponent(token)}`);
-    show();
+    mount();
   })().catch(error => { host.remove(); console.warn('[ClickFlow] Launcher unavailable:', error.message); });
 })();

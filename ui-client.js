@@ -1,6 +1,6 @@
 (() => {
   if (!globalThis.chrome?.runtime?.id || location.protocol !== 'chrome-extension:') return;
-  const listeners = new Set(), pending = new Map();
+  const listeners = new Set(), voiceListeners = new Set(), pending = new Map();
   let port, state = { task: null, execution: null }, config, closed = false, connection, authorizedWindowId, authorizedTabId;
   function request(type, fields = {}) {
     return new Promise((resolve, reject) => {
@@ -18,6 +18,8 @@
     port = chrome.runtime.connect({ name: 'clickflow:ui' });
     port.onMessage.addListener(message => {
       if (message.type === 'state') { state = message.state; config = message.config; emit(); }
+      else if (message.type === 'hide-launcher' && authorizedTabId != null) parent.postMessage({ type: 'hide', force: true }, '*');
+      else if (message.type === 'voice') { for (const listener of voiceListeners) listener(message); }
       else if (message.type === 'log') console.log(`[ClickFlow step ${message.record.step}] ${message.record.type}:`, message.record.value);
       else if (message.type === 'reply') {
         const entry = pending.get(message.id);
@@ -27,6 +29,7 @@
     port.onDisconnect.addListener(() => {
       for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error('ClickFlow disconnected. No command will be replayed.')); }
       pending.clear(); port = null; connection = null;
+      for (const listener of voiceListeners) listener({ phase: 'disconnected' });
       if (!closed) {
         if (state.execution?.running) {
           state = { ...state, execution: { ...state.execution, status: 'Reconnecting', detail: 'Checking the saved task state…' } }; emit();
@@ -74,10 +77,16 @@
   const quiet = (type, value) => send(type, value).catch(error => console.error(error.message));
   globalThis.RelayExtension = Object.freeze({ ready, start, run, activeTab,
     subscribe(fn) { listeners.add(fn); fn(state, config); return () => listeners.delete(fn); },
+    voiceStart: voiceId => send('voice-start', { voiceId }),
+    voiceStop: voiceId => send('voice-stop', { voiceId }),
+    voiceCancel: voiceId => quiet('voice-cancel', { voiceId }),
+    voicePermission: () => send('voice-permission'),
+    subscribeVoice(fn) { voiceListeners.add(fn); return () => voiceListeners.delete(fn); },
     testSound: () => send('test-sound'),
     switchToBot: () => send('bot-mode'), hideBot: () => quiet('hide-bot'),
+    retry: retryId => send('retry-step', { retryId }),
     stop: () => quiet('stop'), confirm: reviewId => send('confirm', { reviewId }), reject: reviewId => send('reject', { reviewId }),
-    answerDestination: (questionId, url, remember = false) => send('answer-destination', { questionId, url, remember }),
+    answerDestination: (questionId, url, remember = false, choiceIndex) => send('answer-destination', { questionId, url, remember, choiceIndex }),
     refreshConfig: () => quiet('refresh-config'),
     openKeySettings: async () => {
       if (!Number.isInteger(authorizedWindowId)) throw new Error('ClickFlow is connecting. Try again in a moment.');
