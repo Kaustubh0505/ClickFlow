@@ -24,6 +24,7 @@
     const explicitURLs = new Set(RelayScript.taskURLs(task));
     const intent = globalThis.RelayDestinations?.intent(task);
     let resolved = null, creationConsumed = false;
+    const destinationQuestions = new Set();
     const check = () => { if (signal.aborted) throw new Error('Task cancelled.'); };
     const pause = (ms) => new Promise((resolve, reject) => {
       if (signal.aborted) { reject(new Error('Task cancelled.')); return; }
@@ -43,19 +44,21 @@
       const all = (await chrome.tabs.query({ windowId })).filter(eligible);
       if (intent && !resolved) {
         onDestinationWait();
-        resolved = await RelayDestinations.resolve(intent, all, links, signal);
+        resolved = { ...await RelayDestinations.resolve(intent, all, links, signal), separate: intent.separate, only: intent.only };
         check(); await assertActive(current.id);
         if (resolved.source !== 'observed' || all.some(item => item.url === resolved.url)) explicitURLs.add(resolved.url);
       }
       const active = all.find((item) => item.id === current.id);
       if (!active) throw fail('TAB_UNAVAILABLE', 'The current tab is unavailable or restricted.');
-      const selected = [active, ...all.filter((item) => item.id !== active.id).sort((a, b) => a.index - b.index).slice(0, 49)];
+      const preferred = all.find(item => item.id === resolved?.tabId && item.id !== active.id);
+      const others = all.filter(item => item.id !== active.id && item.id !== preferred?.id).sort((a, b) => a.index - b.index);
+      const selected = [active, ...(preferred ? [preferred] : []), ...others].slice(0, 50);
       bindings = new Map(selected.map((item, i) => [`t${i + 1}`, { ...item }]));
-      allowed = new Set([...explicitURLs, ...links.map((entry) => RelayScript.safeURL(entry.url)).filter(Boolean)].slice(0, 50));
+      allowed = new Set([...(resolved && explicitURLs.has(resolved.url) ? [resolved.url] : []), ...explicitURLs, ...links.map((entry) => RelayScript.safeURL(entry.url)).filter(Boolean)].slice(0, 50));
       return {
         tabs: [...bindings].map(([ref, item]) => ({ ref, title: (item.title || 'Untitled').slice(0, 160), origin: new URL(item.url).origin, active: item.id === current.id })),
         activeTabRef: 't1', navigationTargets: [...allowed],
-        ...(resolved ? { navigationIntent: { url: resolved.url, newTab: Boolean(intent.separate && !creationConsumed) } } : {}),
+        ...(resolved ? { navigationIntent: { url: resolved.url, newTab: Boolean(resolved.separate && !creationConsumed) } } : {}),
       };
     }
     async function execute(command, validateLink) {
@@ -64,18 +67,19 @@
       let destination, wrote = false, createdId;
       try {
         if (command.action === 'switchTab') {
-          if (intent?.separate && resolved && !creationConsumed) throw fail('TAB_UNAVAILABLE', 'The user requested a separate new tab. Open the resolved destination once.');
+          if (resolved?.separate && !creationConsumed) throw fail('TAB_UNAVAILABLE', 'The user requested a separate new tab. Open the resolved destination once.');
           const original = bindings.get(command.tabRef);
           if (!original) throw fail('UNKNOWN_TAB', 'Tab reference is absent from the current inventory.');
           try { destination = await chrome.tabs.get(original.id); } catch { throw fail('TAB_UNAVAILABLE', 'Destination tab was closed.'); }
           if (!eligible(destination) || destination.windowId !== windowId || destination.url !== original.url || (destination.pendingUrl && destination.pendingUrl !== original.url)) throw fail('TAB_UNAVAILABLE', 'Destination tab moved, navigated or became unavailable.');
+          if (resolved?.tabId != null && original.id !== resolved.tabId) throw fail('TAB_UNAVAILABLE', 'Choose the selected destination tab.');
           if (resolved && (resolved.source === 'name' ? new URL(destination.url).origin !== new URL(resolved.url).origin : destination.url !== resolved.url)) throw fail('TAB_UNAVAILABLE', 'Choose the resolved destination tab.');
           if (destination.id === current.id) throw fail('NO_PROGRESS', 'Destination tab is already active.');
         } else if (command.action === 'openTab') {
           if (!allowed.has(command.url)) throw fail('TAB_UNAVAILABLE', 'URL was not supplied by the task or current captured links.');
           if (!explicitURLs.has(command.url)) await validateLink(command.url);
           const duplicate = (await chrome.tabs.query({ windowId })).find((item) => eligible(item) && (resolved?.source === 'name' && resolved.url === command.url ? new URL(item.url).origin === new URL(command.url).origin : new URL(item.url).href === command.url));
-          const separate = intent?.separate && resolved?.url === command.url && !creationConsumed;
+          const separate = resolved?.separate && resolved?.url === command.url && !creationConsumed;
           if (duplicate && !separate) throw fail('TAB_UNAVAILABLE', 'That URL is already open. Use its current tab reference instead.');
           if (resolved?.url === command.url && creationConsumed) throw fail('NO_PROGRESS', 'The requested destination was already opened.');
           await assertActive(current.id);
@@ -127,8 +131,39 @@
       });
     }
     const identity = (command) => [current.id, command.action, command.action === 'switchTab' ? bindings.get(command.tabRef)?.id : command.url];
-    const navigationIntent = () => resolved ? { url: resolved.url, newTab: Boolean(intent.separate && !creationConsumed), only: intent.only } : null;
-    return Object.freeze({ snapshot, execute, acceptsActivation, waitForAccess, identity, navigationIntent });
+    function resolvedCommand() {
+      if (!resolved || creationConsumed) return '';
+      const matches = ([, item]) => resolved.source === 'name'
+        ? new URL(item.url).origin === new URL(resolved.url).origin : item.url === resolved.url;
+      if (!resolved.separate) {
+        const existing = [...bindings].find(entry => resolved.tabId != null ? entry[1].id === resolved.tabId : matches(entry));
+        if (existing) return existing[1].id === current.id ? '' : `relay.switchTab(${JSON.stringify(existing[0])});`;
+        if (resolved.tabId != null) throw fail('TAB_UNAVAILABLE', 'The selected destination tab is no longer available.');
+      }
+      return `relay.openTab(${JSON.stringify(resolved.url)});`;
+    }
+    async function requestDestination(proposal, reason, links) {
+      const key = proposal.name.toLowerCase().replace(/\s+/g, ' ');
+      if (destinationQuestions.has(key) || (proposal.url && destinationQuestions.has(proposal.url))) throw new Error('ClickFlow already asked about that destination. Check the selected website before starting another task.');
+      destinationQuestions.add(key);
+      if (proposal.url) destinationQuestions.add(proposal.url);
+      await assertActive(current.id);
+      if (!(await enabled())) throw fail('TAB_UNAVAILABLE', 'Enable Tab actions or open the requested website manually.');
+      const tabs = (await chrome.tabs.query({ windowId })).filter(eligible);
+      onDestinationWait();
+      const selected = await RelayDestinations.chooseDestination(proposal, reason, tabs, signal);
+      await assertActive(current.id);
+      destinationQuestions.add(selected.url);
+      resolved = { ...selected, only: false, separate: false };
+      creationConsumed = false;
+      explicitURLs.add(resolved.url);
+      const context = await snapshot(links);
+      const script = resolvedCommand();
+      if (!script) throw new Error('The selected website is already active. Check the current page before starting another task.');
+      return { context, script };
+    }
+    const navigationIntent = () => resolved ? { url: resolved.url, newTab: Boolean(resolved.separate && !creationConsumed), only: resolved.only } : null;
+    return Object.freeze({ snapshot, execute, acceptsActivation, waitForAccess, identity, navigationIntent, resolvedCommand, requestDestination });
   }
   globalThis.RelayTabs = Object.freeze({ enabled, enable, disable: () => persist(false), create });
 })();
