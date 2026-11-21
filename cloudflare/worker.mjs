@@ -1,3 +1,4 @@
+import { transcribeVoice } from './voice.mjs';
 import { APIError, generateScript, providerConfiguration } from '../llm.mjs';
 
 async function readPayload(request) {
@@ -21,13 +22,14 @@ export default {
     }
     const headers = { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Cache-Control': 'no-store' };
     const json = (value, status = 200) => Response.json(value, { headers, status });
-    const path = new URL(request.url).pathname;
-    if (!['/api/llm/config', '/api/llm/script'].includes(path)) return json({ error: 'Unknown endpoint.' }, 404);
+    const { pathname: path, searchParams } = new URL(request.url);
+    if (!['/api/llm/config', '/api/llm/script', '/api/voice/transcribe'].includes(path)) return json({ error: 'Unknown endpoint.' }, 404);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers,
       'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' } });
     if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
-    const models = { model: env.OPENROUTER_MODEL, geminiModel: env.GEMINI_MODEL };
-    if (path.endsWith('/config')) return json(providerConfiguration(models));
+    if (path === '/api/voice/transcribe') return transcribeVoice(request, env, json);
+    const models = { model: env.OPENROUTER_MODEL, geminiModel: env.GEMINI_MODEL, groqModel: env.GROQ_MODEL };
+    if (path.endsWith('/config')) return json(providerConfiguration({ ...models, includeGroq: searchParams.get('version') === '2' }));
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'Use application/json.' }, 415);
     const key = /^Bearer ([!-~]{1,2048})$/.exec(request.headers.get('Authorization') || '')?.[1];
     if (!key) return json({ error: 'Add your provider key in Settings.' }, 401);
@@ -38,8 +40,9 @@ export default {
       : { error: 'ClickFlow could not process this request.' };
     try {
       const body = await readPayload(request);
-      if (!['gemini', 'openrouter'].includes(body?.provider)) throw new APIError(400, 'Select a provider.');
-      const options = body.provider === 'gemini' ? { geminiApiKey: key } : { apiKey: key };
+      const credential = { gemini: 'geminiApiKey', openrouter: 'apiKey', groq: 'groqApiKey' };
+      if (!Object.hasOwn(credential, body?.provider)) throw new APIError(400, 'Select a provider.');
+      const options = { [credential[body.provider]]: key };
       // Send a first byte immediately for long model requests from Chrome workers.
       const bytes = new TextEncoder();
       const stream = new ReadableStream({
