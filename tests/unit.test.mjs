@@ -74,7 +74,10 @@ test('OpenRouter distinguishes body timeouts, malformed JSON, and interrupted re
 });
 test('Local API enforces extension origin, methods, body validation and response shape', async (t) => {
   const extensionId = 'a'.repeat(32); const origin = `chrome-extension://${extensionId}`;
-  const server = createRelayServer({ extensionId, apiKey: 'fixture', fetchImpl: async () => result('relay.click("e2");') });
+  const server = createRelayServer({ extensionId, apiKey: 'fixture', fetchImpl: async (_url, init) => {
+    const context = JSON.parse(JSON.parse(init.body).messages[1].content);
+    return result(context.task === 'Request invalid command' ? 'relay.click(e2)' : 'relay.click("e2");');
+  } });
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => { server.closeAllConnections(); server.close(); });
   const url = `http://127.0.0.1:${server.address().port}/api/llm/script`;
   assert.equal((await fetch(url, { method: 'POST' })).status, 403);
@@ -88,6 +91,9 @@ test('Local API enforces extension origin, methods, body validation and response
   const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(request) });
   assert.equal(response.status, 200); assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
   assert.deepEqual(await response.json(), { snapshotId: request.snapshotId, status: 'continue', reason: '', action: 'relay.click("e2");', rawResponse: JSON.stringify({ status: 'continue', action: 'relay.click("e2");', reason: '' }) });
+  const invalid = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, task: 'Request invalid command' }) });
+  assert.equal(invalid.status, 502);
+  assert.equal((await invalid.json()).code, 'INVALID_DECISION');
   const unknown = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, snapshotText: 'page "Shop"\n[e1] button "Only control"' }) });
   assert.equal(unknown.status, 422); assert.equal((await unknown.json()).code, 'UNKNOWN_REFERENCE');
   const empty = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...request, snapshotText: 'page "Empty"' }) });
@@ -107,8 +113,25 @@ test('Extension orchestration pins document IDs and reports dispatched commands'
   assert.equal(requests[2].history[1].command, 'relay.click("e3");');
   assert.ok(requests.every((entry) => entry.task === 'search'));
 });
+test('Manual retry observes fresh context, preserves history and consumes the retry once', async () => {
+  const ctx = await bridge('temporary');
+  let pause;
+  const paused = new Promise(resolve => { pause = resolve; });
+  const running = ctx.run('search', state => { ctx.progress.push(state); if (state.retryId) pause(state.retryId); });
+  const retryId = await paused;
+  assert.equal(ctx.requests.length, 2);
+  assert.equal(ctx.executed.length, 1);
+  assert.equal(ctx.retry('expired'), false);
+  assert.equal(ctx.retry(retryId), true);
+  assert.equal(ctx.retry(retryId), false);
+  await running;
+  assert.notEqual(ctx.requests[1].snapshotId, ctx.requests[2].snapshotId);
+  assert.deepEqual(ctx.requests[1].history, ctx.requests[2].history);
+  assert.equal(ctx.executed.length, 2);
+  assert.equal(ctx.progress.at(-1).status, 'Model reports complete');
+});
 test('Loop stops on blocked output, repeats, run limit, cancellation and provider failure', async () => {
-  for (const [scenario, count, message] of [['blocked', 0, /Unavailable/], ['repeat', 2, /Repeated action/], ['limit', 10, /limit of 10/], ['cancel', 0, /Stopped by user/], ['provider-error', 0, /Provider unavailable/], ['multiple', 0, /exactly one/], ['access', 0, /toolbar icon/], ['stale', 0, /changed/], ['loading-timeout', 0, /15 seconds/], ['request-timeout', 0, /timed out/]]) {
+  for (const [scenario, count, message] of [['blocked', 0, /Unavailable/], ['repeat', 2, /Repeated action/], ['limit', 10, /limit of 10/], ['cancel', 0, /Stopped by user/], ['provider-error', 0, /Provider unavailable/], ['multiple', 0, /No action ran at this step/], ['access', 0, /toolbar icon/], ['stale', 0, /changed/], ['loading-timeout', 0, /15 seconds/], ['request-timeout', 0, /timed out/]]) {
     const { run, progress, executed, requests } = await bridge(scenario);
     await run('search', (state) => progress.push(state));
     assert.equal(executed.length, count, scenario);
@@ -338,14 +361,14 @@ test('Extension continues with unconfirmed history when a click loses its docume
   await run('search', (state) => progress.push(state));
   const last = progress.at(-1); assert.equal(last.status, 'Model reports complete'); assert.equal(last.completed.length, 2); assert.equal(last.completed[1].outcome, 'unconfirmed');
 });
-async function bridge(scenario, { imageBytes = 5 } = {}) {
+async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
   const progress = [], injections = [], executed = [], requests = [];
   let captures = 0, screenshots = 0, documentId = 'document-1', api;
   let tab = { id: 7, url: 'https://example.com', title: 'Fixture' };
   if (scenario === 'loading-timeout') tab.status = 'loading';
   const event = () => ({ addListener() {}, removeListener() {} });
   const view = { url: tab.url, width: 1000, height: 800, x: 0, y: 0 };
-  const sandbox = { AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async (source) => source }, chrome: {
+  const sandbox = { crypto, AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async (source) => source }, chrome: {
     runtime: { id: 'a'.repeat(32) }, tabs: { query: async () => [tab], captureVisibleTab: async () => {
       screenshots++;
       if (scenario === 'dom-recovery-no-image' && screenshots > 1) throw new Error('Recovery screenshot must not be captured');
@@ -397,11 +420,21 @@ async function bridge(scenario, { imageBytes = 5 } = {}) {
   }, fetch: async (_url, options) => {
     if (scenario === 'request-timeout') return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true }));
     const sent = JSON.parse(options.body); requests.push(sent);
-    if (scenario === 'validate-new-wire') validateRequest(sent);
+    if (scenario === 'validate-new-wire' || scenario?.startsWith('format-')) validateRequest(sent);
+    if (scenario === 'format-tab' && sent.recoveryContext) tab = { ...tab, id: 8 };
+    if (scenario === 'format-always' || (scenario === 'format-once' && requests.length === 2) ||
+        (scenario === 'format-tab' && requests.length === 1) || scenario === 'format-typed-quota') {
+      const providerName = { gemini: 'Google Gemini', openrouter: 'OpenRouter', groq: 'Groq' }[sent.provider];
+      const error = `${providerName} did not return a valid ClickFlow script: Invalid ClickFlow command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.`;
+      const code = scenario === 'format-typed-quota' ? 'RATE_LIMIT' : messageOnly ? undefined : 'INVALID_DECISION';
+      const status = scenario === 'format-typed-quota' ? 429 : messageOnly ? 502 : 200;
+      return { ok: status === 200, status, json: async () => ({ error, ...(code ? { code } : {}), script: 'Rejected response marker' }) };
+    }
     if (scenario === 'model-navigation' && requests.length === 1) documentId = 'document-2';
     if ((scenario === 'backend-unknown' && requests.length === 1) || (scenario === 'limit-with-recovery' && requests.length <= 2)) return { ok: false, json: async () => ({ error: 'Unknown e99', code: 'UNKNOWN_REFERENCE', action: 'relay.click("e99");', script: '{}' }) };
     if (scenario === 'switch') tab = { ...tab, id: 8 };
     if (scenario === 'cancel') api.stop();
+    if (scenario === 'temporary' && requests.length === 2) return { ok: true, json: async () => ({ code: 'PROVIDER_TEMPORARY', error: 'Provider temporarily unavailable.' }) };
     if (scenario === 'provider-error') return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
     if (scenario === 'recovery-provider-error' && sent.recoveryContext) return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
     let action = sent.history.length === 0 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
@@ -435,7 +468,7 @@ async function bridge(scenario, { imageBytes = 5 } = {}) {
   vm.runInContext(await readFile(new URL('../recovery-context.js', import.meta.url), 'utf8'), sandbox);
   vm.runInContext(await readFile(new URL('../extension-client.js', import.meta.url), 'utf8'), sandbox);
   api = sandbox.RelayExtension;
-  return { run: api.run, progress, injections, executed, requests, get screenshots() { return screenshots; } };
+  return { run: api.run, retry: api.retry, stop: api.stop, progress, injections, executed, requests, get screenshots() { return screenshots; } };
 }
 
 test('Expanded commands accept ten statements, reject unsupported actions and invalid arguments', () => {
@@ -461,4 +494,64 @@ test('LLM action envelope accepts escaped commands and empty actions, rejecting 
   assert.equal(RelayScript.parseResponse(JSON.stringify({ action: code })).commands.length, 2);
   assert.equal(RelayScript.parseResponse('{"action":""}').commands.length, 0);
   for (const value of ['relay.click("e1");', '```json\n{"action":""}\n```', { action: 'alert(1);' }, { action: [] }, { action: '', extra: true }, null]) assert.throws(() => RelayScript.parseResponse(value));
+});
+
+test('Malformed decisions are corrected against fresh DOM while preserving dispatched history', async () => {
+  for (const provider of ['gemini', 'openrouter', 'groq']) for (const messageOnly of [false, true]) {
+    const h = await bridge('format-once', { messageOnly });
+    await h.run('search', state => {
+      h.progress.push(state);
+      if (state.status === 'Replanning') assert.equal(h.executed.length, 1);
+    }, { provider });
+    const [first, failed, repair, final] = h.requests;
+    assert.equal(h.progress.at(-1).status, 'Model reports complete');
+    assert.equal(h.executed.length, 2);
+    assert.notEqual(repair.snapshotId, failed.snapshotId);
+    assert.deepEqual(repair.history, failed.history);
+    assert.equal(repair.history.length, 1);
+    assert.equal(final.history.length, 2);
+    if (messageOnly) assert.equal(repair.recoveryContext, undefined);
+    else {
+      assert.equal(repair.recoveryContext.code, 'INVALID_DECISION');
+      assert.equal(repair.recoveryContext.action, '');
+    }
+    assert.ok(!JSON.stringify(repair).includes('Rejected response marker'));
+    assert.ok(first.screenshot && !repair.screenshot);
+    assert.ok(h.requests.every(item => item.provider === provider));
+    assert.ok(h.progress.some(state => state.status === 'Replanning' && /Attempt 1 of 2.+corrected response/.test(state.detail)));
+  }
+});
+
+test('Malformed decisions share the recovery ceiling and stop on cancellation or a tab change', async () => {
+  const exhausted = await bridge('format-always');
+  await exhausted.run('search', state => exhausted.progress.push(state));
+  assert.equal(exhausted.requests.length, 3);
+  assert.equal(exhausted.executed.length, 0);
+  assert.equal(exhausted.screenshots, 1);
+  assert.match(exhausted.progress.at(-1).detail, /No action ran at this step/);
+  const legacy = await bridge('format-always', { messageOnly: true });
+  await legacy.run('search', state => legacy.progress.push(state), { provider: 'gemini' });
+  assert.equal(legacy.requests.length, 3);
+  assert.equal(legacy.executed.length, 0);
+  assert.equal(legacy.screenshots, 1);
+  assert.ok(legacy.requests.every(request => !request.recoveryContext));
+  assert.match(legacy.progress.at(-1).detail, /No action ran at this step/);
+  const quota = await bridge('format-typed-quota');
+  await quota.run('search', state => quota.progress.push(state));
+  assert.equal(quota.requests.length, 1);
+  assert.equal(quota.executed.length, 0);
+  assert.equal(quota.progress.at(-1).recoveryAttempts.length, 0);
+  const cancelled = await bridge('format-always');
+  await cancelled.run('search', state => {
+    cancelled.progress.push(state);
+    if (state.status === 'Replanning') cancelled.stop();
+  });
+  assert.equal(cancelled.requests.length, 1);
+  assert.equal(cancelled.executed.length, 0);
+  assert.match(cancelled.progress.at(-1).detail, /Stopped by user/);
+  const switched = await bridge('format-tab');
+  await switched.run('search', state => switched.progress.push(state));
+  assert.equal(switched.requests.length, 2);
+  assert.equal(switched.executed.length, 0);
+  assert.match(switched.progress.at(-1).detail, /Target tab changed/);
 });

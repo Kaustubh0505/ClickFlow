@@ -407,6 +407,7 @@
     function isGenericStatusText(node, text) { return genericStatuses.has(node) || [...genericStatuses].some(status => contains(node, status) && clean(nameOf(status)) === text); }
 
     const controls = [];
+    const occludedControls = [];
     const contexts = [];
     const groupRecords = [], independentGroups = new Set(), descriptionContexts = new Map();
     const identities = new Map();
@@ -434,7 +435,14 @@
       else if (node.localName === 'iframe') kind = 'frame';
       if (!role && !kind) continue;
       if (!inModal(node)) { if (role) rejected.outsideModal++; continue; }
-      if (!visible(node)) { if (role) rejected[rejection.get(node) || 'offscreen']++; continue; }
+      if (!visible(node)) {
+        if (role) {
+          const reason = rejection.get(node) || 'offscreen';
+          rejected[reason]++;
+          if (reason === 'occluded') occludedControls.push(node);
+        }
+        continue;
+      }
       if (role) {
         const name = nameOf(node);
         const description = descriptionOf(node, name);
@@ -447,7 +455,7 @@
         identities.set(node, { role, name: name || '(unlabeled)', states: states.filter(state => !['empty', 'filled'].includes(state)), capability, domId });
         waitIdentities.set(node, JSON.stringify([role, name, domId, node.localName, node.getAttribute('type'), node.getAttribute('readonly'), node.getAttribute('aria-readonly')]));
         const descriptionToken = description ? quote(description, DESCRIPTION_LIMIT) : '';
-        controls.push({ order, node, description, descriptionToken, base, capability, domId, labelKey: JSON.stringify([role, name]), priority: node === focus ? -2 : !inWork(node) ? 2 : capabilities.canEdit || role === 'option' || (role === 'button' && name) ? -1 : 0 });
+        controls.push({ order, node, description, descriptionToken, base, capability, domId, labelKey: JSON.stringify([role, name]), priority: node === options.preferredControl ? -3 : node === focus ? -2 : !inWork(node) ? 2 : capabilities.canEdit || role === 'option' || (role === 'button' && name) ? -1 : 0 });
         continue;
       }
       if (kind) {
@@ -663,9 +671,23 @@
     const activeOmitted = controls.filter(entry => !refs.has(entry.node) && inWork(entry.node)).length;
     const note = budgetNote(rejected.budget, activeOmitted);
     const text = [header, ...serialized.definitions, ...selected.map((entry) => entry.line), ...(rejected.budget ? [note] : []), ...(truncated ? [NOTICE] : [])].join('\n');
+    function blockingMask() {
+      if (!occludedControls.length) return null;
+      const { left, top, right, bottom } = viewportBox;
+      const hits = [[.5, .5], [.15, .15], [.85, .15], [.15, .85], [.85, .85]]
+        .map(([x, y]) => hitAt(left + (right - left) * x, top + (bottom - top) * y));
+      // A full-screen mask may have no accessible role. Require hit-test evidence
+      // that it covers the viewport and that controls outside it are occluded.
+      for (let node = hits[0]; node && node !== doc.body; node = composedParent(node)) {
+        if (style(node).position === 'fixed' && hits.filter(hit => hit && contains(node, hit)).length >= 4 &&
+            occludedControls.some(control => !contains(node, control))) return node;
+      }
+      return null;
+    }
     return {
       text,
       scrollBoundary: surface,
+      blockingOverlay: activeModal || blockingMask(),
       stats: Object.freeze({
         scannedElements: nodes.length,
         rejections: Object.freeze(rejected),
@@ -689,6 +711,10 @@
         const node = registry.get(id);
         return node?.isConnected && node.ownerDocument === doc ? node : null;
       },
+      getVisibilityRejection(node) {
+        if (!inModal(node)) return 'outsideModal';
+        return visible(node) ? null : rejection.get(node);
+      },
       getVisibleRect(node) {
         if (!refs.has(node) || !node.isConnected) return null;
         for (const box of geometryOf(node).boxes) {
@@ -699,6 +725,12 @@
           if (point) return { left:box.left, top:box.top, width:box.right-box.left, height:box.bottom-box.top, x:point[0], y:point[1] };
         }
         return null;
+      },
+      findVisibleControls(name, role) {
+        return controls.filter(({ node }) => {
+          const identity = identities.get(node);
+          return identity?.name === name && identity.role === role;
+        }).map(({ node }) => node);
       },
       getWaitIdentity(id) {
         return waitIdentities.get(registry.get(id)) || null;
