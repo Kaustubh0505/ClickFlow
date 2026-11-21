@@ -13,7 +13,7 @@
       const url = chrome.runtime.getURL('audio.html');
       const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url] });
       if (contexts.length) return;
-      if (!creating) creating = chrome.offscreen.createDocument({ url: 'audio.html', reasons: ['AUDIO_PLAYBACK'], justification: 'Play short local ClickFlow task feedback sounds.' }).finally(() => { creating = null; });
+      if (!creating) creating = chrome.offscreen.createDocument({ url: 'audio.html', reasons: ['AUDIO_PLAYBACK', 'USER_MEDIA'], justification: 'Play task sounds and record voice drafts requested from the floating bot.' }).finally(() => { creating = null; });
       await creating;
     }
     function stop() {
@@ -38,7 +38,7 @@
     storage.subscribe(keys => {
       if (keys.includes('clickflow-sounds') || keys.includes('clickflow-sound-volume')) stop();
     });
-    return Object.freeze({ play, stop });
+    return Object.freeze({ play, stop, ensure });
   }
   globalThis.ClickFlowSounds = Object.freeze({ create });
 })();

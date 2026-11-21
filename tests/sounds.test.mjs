@@ -11,7 +11,7 @@ function eventObserver() {
 const view=(status,extra={})=>({task:{id:'run',tabId:1},execution:{running:true,step:1,status,completed:[],...extra}});
 test('Shared task events deduplicate thinking, review, history and terminal cues',()=>{
   const h=eventObserver(); h.observe(view('Reading page'));
-  h.observe(view('Generating next action')); h.observe(view('Generating next action'));
+  h.observe(view('Generating action')); h.observe(view('Generating action'));
   const entries=[{action:'click',outcome:'dispatched'},{action:'fill',outcome:'dispatched',editVerified:true},{action:'scroll',outcome:'dispatched',target:'panel · scroll moved'}];
   h.observe(view('Running',{completed:entries})); h.observe(view('Running',{completed:entries}));
   h.observe(view('Awaiting confirmation',{completed:entries,confirmation:{id:'a'}}));
