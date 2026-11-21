@@ -17,7 +17,7 @@
   try {
     const reduced = frame(`const original = matchMedia.bind(window); window.matchMedia = query => query.includes('prefers-reduced-motion') ? original('all') : original(query);`);
     await until(() => reduced.contentDocument.querySelector('.pixel-face')?.naturalWidth);
-    for (const [status, expression] of [['Reading page','reading'],['Generating next action','thinking'],['Running','working'],['Awaiting confirmation','waiting'],['Model reports complete','happy'],['Blocked','concerned'],['Stopped','idle']]) {
+    for (const [status, expression] of [['Reading page','reading'],['Generating action','thinking'],['Running','working'],['Awaiting confirmation','waiting'],['Model reports complete','happy'],['Blocked','concerned'],['Stopped','idle']]) {
       reduced.contentWindow.dispatchEvent(new reduced.contentWindow.CustomEvent('clickflow:preview-state', { detail: { status, running: !['Stopped','Blocked','Model reports complete'].includes(status), detail: status === 'Stopped' ? 'Stopped by user.' : '' } }));
       await until(() => reduced.contentDocument.querySelector('.robot-pose')?.dataset.expression === expression);
       await until(() => reduced.contentDocument.querySelector('.pixel-face')?.complete);
@@ -33,7 +33,7 @@
     animated.contentWindow.dispatchEvent(new animated.contentWindow.MessageEvent('message', {source:window,origin:'https://fixture.test',data:{type:'clickflow:visibility',visible:false}}));
     await new Promise(resolve => setTimeout(resolve, 100));
     check(!animated.contentDocument.querySelector('.robot-pose').getAnimations().some(animation => animation.playState === 'running'), 'Hiding the host pauses body animation.');
-    for (const status of ['Idle','Reading page','Generating next action','Running','Awaiting confirmation','Model reports complete','Blocked','Stopped']) {
+    for (const status of ['Idle','Reading page','Generating action','Running','Awaiting confirmation','Model reports complete','Blocked','Stopped']) {
       const button = document.createElement('button'); button.textContent = status;
       button.onclick = () => {
         animated.contentWindow.dispatchEvent(new animated.contentWindow.MessageEvent('message', {source:window,origin:'https://fixture.test',data:{type:'clickflow:visibility',visible:true}}));
