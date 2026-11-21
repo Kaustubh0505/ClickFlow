@@ -2,7 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 
 const poses = { idle: 'idle', reading: 'reading-left', thinking: 'deciding', working: 'working', waiting: 'waiting', happy: 'happy', concerned: 'concerned' };
+const alternateGaze = { reading: 'reading-right', thinking: 'deciding-right' };
 const gestures = {
+  listening: { transform: 'rotate(-4deg)' },
+  attentive: { transform: 'translateY(-1px)' },
+  inspecting: { transform: 'rotate(3deg)' },
+  navigating: { transform: 'translateX(2px) rotate(3deg)' },
+  puzzled: { transform: 'rotate(-5deg)' },
   idle: { transform: ['translateY(0px)', 'translateY(-2px)', 'translateY(0px)'] },
   reading: { transform: ['rotate(-1deg)', 'rotate(1deg)', 'rotate(-1deg)'] },
   thinking: { transform: ['rotate(-2deg)', 'rotate(0deg)', 'rotate(-2deg)'] },
@@ -33,12 +39,12 @@ export function Robot({ mood, dragging = false }) {
     if (!moving) return;
     let release;
     const timer = setInterval(() => {
-      if (mood === 'reading') setScan(value => !value);
+      if (alternateGaze[mood]) setScan(value => !value);
       else { setBlink(true); release = setTimeout(() => setBlink(false), mood === 'waiting' ? 260 : 140); }
-    }, mood === 'reading' ? 850 : mood === 'waiting' ? 3800 : 4800);
+    }, mood === 'reading' ? 850 : mood === 'thinking' ? 1500 : mood === 'waiting' ? 3800 : 4800);
     return () => { clearInterval(timer); clearTimeout(release); };
   }, [mood, moving]);
-  const face = blink ? 'blink' : mood === 'reading' && scan ? 'reading-right' : poses[mood] || 'idle';
+  const face = moving && blink ? 'blink' : moving && scan && alternateGaze[mood] ? alternateGaze[mood] : poses[mood] || mood;
   const looping = ['idle', 'reading', 'thinking'].includes(mood);
   return <motion.span className={`robot-pose mood-${mood}`} aria-hidden="true" data-expression={mood}
     initial={false} animate={moving ? gestures[mood] : { transform: 'none' }}
