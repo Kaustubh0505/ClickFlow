@@ -1,7 +1,8 @@
 /* Shared strict command parser. No generated JavaScript is evaluated. */
 (() => {
   'use strict';
-  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'appendText', 'setValue', 'choose', 'scrollIn', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press', 'switchTab', 'openTab']);
+  const recoveryActions = Object.freeze(['waitForPage', 'findControl', 'back']);
+  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'appendText', 'setValue', 'choose', 'scrollIn', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press', 'switchTab', 'openTab', ...recoveryActions]);
   const supportedKeys = Object.freeze(['ENTER', 'TAB', 'SHIFT+TAB', 'ESC', 'BACKSPACE', 'DELETE', 'ARROWDOWN', 'ARROWUP', 'ARROWLEFT', 'ARROWRIGHT', 'CTRL+A', 'META+A']);
   function parse(script) {
     if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty ClickFlow script of at most 4,000 characters.');
@@ -18,10 +19,18 @@
       let args;
       try { args = JSON.parse('[' + (match[2] || '') + ']'); } catch { throw new Error('Command arguments must use valid JSON quoting.'); }
       const two = ['type', 'fill', 'appendText', 'setValue', 'selectOption', 'scroll'].includes(action);
-      const count = action === 'scrollIn' || (action === 'waitFor' && args.length !== 1) ? 3 : two ? 2 : 1;
+      const count = action === 'back' ? 0 : action === 'waitForPage' ? 2 : ['findControl', 'scrollIn'].includes(action) || (action === 'waitFor' && args.length !== 1) ? 3 : two ? 2 : 1;
       if (args.length !== count) throw new Error(`relay.${action} requires ${count} arguments.`);
       const command = { action };
-      if (action === 'switchTab') {
+      if (action === 'back') {
+        // The runtime binds Back to an observed entry in the current tab.
+      } else if (action === 'waitForPage') {
+        if (!['changed', 'settled', 'overlayGone'].includes(args[0]) || !Number.isInteger(args[1]) || args[1] < 500 || args[1] > 5000) throw new Error('Invalid page wait condition or timeout.');
+        [command.condition, command.timeout] = args;
+      } else if (action === 'findControl') {
+        if (typeof args[0] !== 'string' || !args[0].trim() || args[0].length > 160 || typeof args[1] !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(args[1]) || !Number.isInteger(args[2]) || args[2] < 0 || args[2] > 3) throw new Error('Find requires an exact accessible name, role, and up to three scrolls.');
+        [command.name, command.role, command.maxScrolls] = args;
+      } else if (action === 'switchTab') {
         if (typeof args[0] !== 'string' || !/^t[1-9]\d*$/.test(args[0])) throw new Error('Invalid current tab reference.');
         command.tabRef = args[0];
       } else if (action === 'openTab') {
@@ -53,7 +62,7 @@
       if (commands.length > 10) throw new Error('A script can contain at most ten commands.');
       offset = statement.lastIndex;
     }
-    if (commands.some((c, i) => (['click', 'doubleClick', 'scroll', 'switchTab', 'openTab'].includes(c.action) || (c.action === 'press' && c.key === 'ENTER')) && i !== commands.length - 1)) throw new Error('Context-changing commands must be final: obtain a fresh snapshot afterward.');
+    if (commands.some((c, i) => (['click', 'doubleClick', 'scroll', 'switchTab', 'openTab', ...recoveryActions].includes(c.action) || (c.action === 'press' && c.key === 'ENTER')) && i !== commands.length - 1)) throw new Error('Context-changing commands must be final: obtain a fresh snapshot afterward.');
     return Object.freeze(commands);
   }
   function parseResponse(response) {
@@ -72,11 +81,19 @@
       if (value.length > 32000) throw new Error('LLM response is too large.');
       try { value = JSON.parse(value); } catch { throw new Error('Expected a JSON step decision.'); }
     }
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'action,reason,status' || !['continue', 'needs_confirmation', 'done', 'blocked'].includes(value.status) || typeof value.action !== 'string' || typeof value.reason !== 'string' || value.reason.length > 500) throw new Error('Expected {status, action, reason} with a valid status and a reason of at most 500 characters.');
+    const requestingDestination = value?.status === 'needs_destination';
+    const keys = requestingDestination ? 'action,destination,reason,status' : 'action,reason,status';
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== keys || !['continue', 'needs_confirmation', 'done', 'blocked', 'needs_destination'].includes(value.status) || typeof value.action !== 'string' || typeof value.reason !== 'string' || value.reason.length > 500) throw new Error('Invalid ClickFlow decision fields.');
     const commands = value.action ? parse(value.action) : [];
-    if (['continue', 'needs_confirmation'].includes(value.status) ? commands.length !== 1 : value.action !== '') throw new Error('continue/needs_confirmation require exactly one command; done/blocked require an empty action.');
-    if (['blocked', 'needs_confirmation'].includes(value.status) && !value.reason.trim()) throw new Error(`${value.status} requires a reason.`);
-    return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands) });
+    if (['continue', 'needs_confirmation'].includes(value.status) ? commands.length !== 1 : value.action !== '') throw new Error('Expected exactly one command for an action and an empty action for other decisions.');
+    if (['blocked', 'needs_confirmation', 'needs_destination'].includes(value.status) && !value.reason.trim()) throw new Error(`${value.status} requires a reason.`);
+    let destination;
+    if (requestingDestination) {
+      const candidate = value.destination;
+      if (!candidate || Object.keys(candidate).sort().join(',') !== 'name,url' || typeof candidate.name !== 'string' || !candidate.name.trim() || candidate.name.length > 100 || typeof candidate.url !== 'string' || (candidate.url && !safeURL(candidate.url))) throw new Error('Invalid proposed website.');
+      destination = { name: candidate.name.trim(), url: candidate.url ? safeURL(candidate.url) : '' };
+    }
+    return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands), ...(destination ? { destination } : {}) });
   }
   function references(snapshotText) {
     return Array.from(snapshotText.matchAll(/^\[(e[1-9]\d*)\] /gm), (match) => match[1]);
@@ -103,23 +120,76 @@
       if (command.action === 'openTab' && !context.navigationTargets?.includes(command.url)) throw Object.assign(new Error('URL was not supplied by the task or current captured links.'), { code: 'TAB_UNAVAILABLE' });
     }
   }
+  function canCommitAction(command) {
+    return ['click', 'doubleClick', 'check', 'uncheck', 'choose', 'setValue', 'openTab'].includes(command.action) ||
+      (command.action === 'press' && command.key === 'ENTER');
+  }
+  function submitsForm(command, node) {
+    if (!node?.form) return false;
+    const activate = ['click', 'doubleClick'].includes(command.action) || (command.action === 'press' && command.key === 'ENTER');
+    const submitControl = (node.localName === 'button' && node.type === 'submit') ||
+      (node.localName === 'input' && ['submit', 'image'].includes(node.type));
+    const enterInField = command.action === 'press' && command.key === 'ENTER' &&
+      (node.localName === 'textarea' || (node.localName === 'input' && ['text', 'search', 'email', 'url', 'tel'].includes(node.type)));
+    return (activate && submitControl) || enterInField;
+  }
+  function isPreparation(command, node, label = '') {
+    if (!canCommitAction(command)) return true;
+    if (submitsForm(command, node)) {
+      const form = node.form;
+      const submit = form.querySelector?.('button[type="submit"],button:not([type]),input[type="submit"]');
+      const submitLabel = submit?.getAttribute?.('aria-label') || submit?.value || submit?.textContent || '';
+      return form.getAttribute?.('role') === 'search' ||
+        /^(?:search|find)$/i.test((submitLabel || label).trim()) ||
+        (command.action === 'press' && node.type === 'search');
+    }
+    if (!['click', 'doubleClick'].includes(command.action) && !(command.action === 'press' && command.key === 'ENTER')) return false;
+    if (command.action === 'click' && !node?.hasAttribute?.('href') && !node?.hasAttribute?.('formaction')) {
+      const role = node?.getAttribute?.('role')?.trim().split(/\s+/)[0];
+      if (role === 'option' || (role === 'combobox' && ['input', 'select'].includes(node.localName))) return true;
+    }
+    return /^(?:compose|new (?:message|email|draft)|reply(?: all)?|forward|edit(?: draft)?|preview(?: draft)?|next(?: step)?|back|previous(?: step)?|review(?: (?:order|details|draft|message))?|add to cart|search|find)$/i.test(label.trim());
+  }
   function classifyAction(command, node, label = '') {
-    if (!['click', 'doubleClick', 'check', 'uncheck', 'choose', 'setValue', 'openTab'].includes(command.action) && !(command.action === 'press' && command.key === 'ENTER')) return null;
+    if (!canCommitAction(command)) return null;
+    const submits = submitsForm(command, node);
     const form = node?.form;
-    let destination = command.url || node?.getAttribute?.('formaction') || node?.getAttribute?.('href') || form?.getAttribute?.('action') || '';
+    let destination = command.url || node?.getAttribute?.('formaction') || node?.getAttribute?.('href') || (submits ? form?.getAttribute?.('action') : '') || '';
     try { const url = new URL(destination, 'https://local.invalid/'); destination = decodeURIComponent(url.pathname + url.hash); } catch { destination = ''; }
     const words = `${label} ${node?.getAttribute?.('aria-label') || ''} ${destination}`.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_/\-]+/g, ' ').toLowerCase();
     for (const [category, expression] of [
       ['delete', /\b(delete|remove|erase|discard|destroy|purge)\b/],
       ['purchase', /\b(buy|purchase|pay|checkout|subscribe|transfer)\b|\b(place|confirm)\s+(order|payment)\b/],
       ['publish', /\b(publish|post|share)\b/],
-      ['send', /\b(send|email|reply|forward)\b/],
+      ['send', /\bsend\b/],
     ]) if (expression.test(words)) return { category, reason: `This action may ${category === 'purchase' ? 'make a purchase or payment' : category === 'delete' ? 'delete content' : category === 'publish' ? 'publish or share content' : 'send a message'}.` };
-    const submits = form && ((command.action === 'press' && command.key === 'ENTER') || (node?.localName === 'button' && node.type === 'submit') || (node?.localName === 'input' && ['submit', 'image'].includes(node.type)));
-    const submitControl = form?.querySelector?.('button[type="submit"],button:not([type]),input[type="submit"]');
-    const submitLabel = submitControl?.getAttribute?.('aria-label') || submitControl?.value || submitControl?.textContent || '';
-    const search = form && (form.getAttribute?.('role') === 'search' || Boolean(form.querySelector?.('input[type="search"],[role="searchbox"]')) || /\b(search|find)\b/i.test(`${label} ${submitLabel}`));
-    return submits && !search ? { category: 'submit', reason: 'This action submits the current form.' } : null;
+    const name = (label || node?.getAttribute?.('aria-label') || '').trim();
+    const explicitSubmit = (['click', 'doubleClick'].includes(command.action) || command.action === 'press') && /^(?:submit(?: (?:form|application|request|response))?|save changes)$/i.test(name);
+    return explicitSubmit || (submits && !isPreparation(command, node, name))
+      ? { category: 'submit', reason: 'This action submits the current form or commits its changes.' } : null;
   }
-  globalThis.RelayScript = Object.freeze({ classifyAction, safeURL, taskURLs, validateBrowserActions, references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+  function progressLabel(command, target, completed = false) {
+    const name = /^\w+\s+("(?:[^"\\]|\\.)*")/.exec(target || '')?.[1];
+    const field = name ? name.slice(1, -1) : (target || 'page').split(' · ')[0].slice(0, 80);
+    const verbs = { click: ['Clicking', 'Clicked'], doubleClick: ['Double-clicking', 'Double-clicked'],
+      type: ['Typing in', 'Edited'], fill: ['Filling', 'Filled'], appendText: ['Adding text to', 'Edited'],
+      clear: ['Clearing', 'Cleared'], setValue: ['Setting', 'Set'], choose: ['Selecting', 'Selected'],
+      press: ['Pressing', 'Pressed'], focus: ['Focusing', 'Focused'], selectText: ['Selecting text in', 'Selected text in'],
+      check: ['Checking', 'Checked'], uncheck: ['Unchecking', 'Unchecked'], selectOption: ['Selecting in', 'Selected in'],
+      hover: ['Hovering over', 'Hovered over'], scroll: ['Scrolling', 'Scrolled'], scrollIn: ['Scrolling', 'Scrolled'],
+      waitFor: ['Waiting for', 'Checked'], switchTab: ['Switching to', 'Switched to'], openTab: ['Opening', 'Opened'] };
+    if (['waitForPage', 'findControl', 'back'].includes(command.action)) {
+      if (command.outcome === 'unconfirmed') return 'Navigation or recovery outcome unconfirmed';
+      if (completed && target) return target;
+      return ({ waitForPage: 'Waiting for page', findControl: `Finding ${command.name}`, back: 'Going back' })[command.action];
+    }
+    const verb = verbs[command.action]?.[completed ? 1 : 0] || 'Action on';
+    if (command.outcome === 'unconfirmed') return `Outcome unconfirmed · ${field}`;
+    if (completed && target?.endsWith(' · scroll did not move')) return `Scroll position unchanged · ${field}`;
+    return `${verb} ${command.action === 'press' ? command.key : field}` + (command.editVerified ? ' · verified' : '');
+  }
+  function displayMessage(text, fallback) {
+    return /\brelay\s*\.\s*[a-zA-Z]/i.test(text || '') ? fallback : text || '';
+  }
+  globalThis.RelayScript = Object.freeze({ displayMessage, progressLabel, classifyAction, isPreparation, safeURL, taskURLs, validateBrowserActions, recoveryActions, references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
 })();
