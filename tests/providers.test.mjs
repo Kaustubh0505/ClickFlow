@@ -168,14 +168,30 @@ test('Missing keys/backend errors prevent readiness and refreshing Settings rest
   const preview = await settings({ preview: true, fetchImpl: async () => { throw Error('Must not call'); } }); await preview.refresh(); assert.equal(preview.ready, true);
   const malformed = await settings({ fetchImpl: async () => ({ ok: true, json: async () => ({ providers: [{ apiKey: 'must-not-render' }] }) }) }); await malformed.refresh(); assert.equal(malformed.ready, false); assert.ok(!JSON.stringify(malformed.state()).includes('must-not-render'));
 });
-test('Hosted settings identify the installation on forbidden and network failures', async () => {
-  const globals = { ClickFlowCloud: { base: 'https://fixture.workers.dev' }, chrome: { runtime: { id: 'a'.repeat(32) } } };
-  for (const fetchImpl of [async () => new Response(null, { status: 403 }), async () => { throw TypeError('Failed to fetch'); }]) {
-    const manager = await settings({ fetchImpl }, globals);
-    await manager.refresh();
-    assert.equal(manager.ready, false);
-    assert.match(manager.state().error, /RELAY_EXTENSION_ID.*a{32}/);
-  }
+test('Hosted settings retries transport failures once and identifies explicit origin denial', async () => {
+  const globals = { ClickFlowCloud: { base: 'https://fixture.workers.dev', hasKey: async id => id === 'gemini' },
+    chrome: { runtime: { id: 'a'.repeat(32) } } };
+  let calls = 0;
+  const transient = await settings({ fetchImpl: async () => {
+    if (++calls === 1) throw TypeError('Failed to fetch');
+    return Response.json(metadata);
+  } }, globals);
+  transient.select('gemini');
+  await transient.refresh();
+  assert.equal(calls, 2);
+  assert.equal(transient.ready, true);
+  calls = 0;
+  const offline = await settings({ fetchImpl: async () => { calls++; throw TypeError('Failed to fetch'); } }, globals);
+  await offline.refresh();
+  assert.equal(calls, 2);
+  assert.equal(offline.ready, false);
+  assert.match(offline.state().error, /after two attempts/);
+  calls = 0;
+  const denied = await settings({ fetchImpl: async () => { calls++; return new Response(null, { status: 403 }); } }, globals);
+  await denied.refresh();
+  assert.equal(calls, 1);
+  assert.equal(denied.ready, false);
+  assert.match(denied.state().error, /RELAY_EXTENSION_ID.*a{32}/);
 });
 test('Provider metadata timeout blocks readiness, and stale refreshes cannot overwrite newer status', async () => {
   const timed = await settings({ fetchImpl: async (_url, { method, signal }) => {
@@ -199,10 +215,55 @@ test('A panel opened during execution loads provider metadata while keeping prov
   assert.throws(() => manager.select('openrouter'), /locked/);
 });
 
- test('Removed providers are rejected before any provider request', async () => {
+ test('Unsupported providers are rejected before any provider request', async () => {
    let calls = 0;
-   await assert.rejects(generateScript({ provider: 'groq', task: 'Click', snapshotId: 'removed', snapshotText: '[e1] button "Go"' }, {
+   await assert.rejects(generateScript({ provider: 'unsupported', task: 'Click', snapshotId: 'removed', snapshotText: '[e1] button "Go"' }, {
      apiKey: 'fixture', fetchImpl: async () => { calls++; throw Error('Must not call'); },
    }), /Unknown provider/);
    assert.equal(calls, 0);
  });
+
+test('Groq uses its own credential, JSON mode, and the common decision validator', async () => {
+  for (const screenshot of [undefined, image]) {
+    const decision = await generateScript({ ...request, provider: 'groq', screenshot }, {
+      groqApiKey: 'groq-fixture', geminiApiKey: 'gemini-fixture', apiKey: 'router-fixture',
+      fetchImpl: async (url, init) => {
+        assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
+        assert.equal(init.headers.Authorization, 'Bearer groq-fixture');
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, 'qwen/qwen3.8-27b');
+        assert.deepEqual(body.response_format, { type: 'json_object' });
+        const content = body.messages.at(-1).content;
+        if (screenshot) assert.equal(content[1].image_url.url, screenshot);
+        else assert.equal(typeof content, 'string');
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: answer } }] });
+      }
+    });
+    assert.equal(decision.action, 'relay.click("e1");');
+  }
+  const invoke = fetchImpl => generateScript({ ...request, provider: 'groq' }, { groqApiKey: 'fixture', fetchImpl });
+  await assert.rejects(invoke(async () => new Response(null, { status: 503 })), { code: 'PROVIDER_TEMPORARY' });
+  await assert.rejects(invoke(async () => new Response(null, { status: 429 })), /Groq rate limit/);
+  await assert.rejects(invoke(async () => new Response(null, { status: 401 })), /Groq rejected the API key/);
+  await assert.rejects(invoke(async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] })), /Groq did not return a valid/);
+});
+
+test('Settings preserve a Groq preference while an older backend still serves Gemini', async () => {
+  let saved = 'groq';
+  const storage = { ready: Promise.resolve(), getItem: () => saved, setItem: (_key, value) => { saved = value; } };
+  let upgraded = false;
+  const manager = await settings({ storage, fetchImpl: async url => {
+    assert.match(url, /config\?version=2$/);
+    return Response.json(providerConfiguration({ groqApiKey: 'fixture', geminiApiKey: 'fixture', includeGroq: upgraded }));
+  } });
+  await manager.refresh();
+  assert.equal(manager.selection().unavailable, true);
+  assert.equal(manager.ready, false);
+  manager.select('gemini');
+  assert.equal(manager.ready, true);
+  manager.select('groq');
+  upgraded = true;
+  await manager.refresh();
+  assert.equal(manager.selection().id, 'groq');
+  assert.equal(manager.ready, true);
+});
