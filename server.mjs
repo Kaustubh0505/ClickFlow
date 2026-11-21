@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { APIError, defaultModels, generateScript, providerConfiguration } from './llm.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const files = new Map(['index.html', 'styles.css', 'app.js', 'dom-extractor.js', 'relay-script.js', 'extension-client.js', 'demo.html', 'demo.js', 'tests/extractor.html', 'tests/extractor-tests.js', 'tests/actions.html', 'tests/actions-tests.js', 'page-runtime.js'].map((file) => [`/${file}`, file]));
-for (const file of ['cloud-client.js', 'shared-storage.js', 'ui-client.js', 'tests/screenshot-worker.js']) files.set('/' + file, file);
+for (const file of ['cloud-client.js', 'voice-input.js', 'shared-storage.js', 'ui-client.js', 'tests/screenshot-worker.js']) files.set('/' + file, file);
 files.set('/', 'index.html');
 files.set('/automatic-access.js', 'automatic-access.js');
 files.set('/tabs-controller.js', 'tabs-controller.js');
@@ -24,10 +24,10 @@ for (const file of ['tests/editing.html', 'tests/editing-browser.js', 'tests/com
 for (const file of ['tests/recovery-demo.html', 'tests/recovery-demo.js']) files.set(`/${file}`, file);
 for (const file of ['tests/root-overflow.html', 'tests/root-overflow.js']) files.set(`/${file}`, file);
 for (const file of ['screenshot.js', 'tests/screenshot.html', 'tests/screenshot-browser.js', 'tests/loop.html', 'tests/loop-browser.js']) files.set(`/${file}`, file);
-for (const file of ['sound-synth.js', 'tests/sounds.html', 'tests/sounds-preview.js', 'launcher.html', 'launcher-preview.js', 'tests/launcher-rendering.html', 'tests/launcher-rendering.js', 'build/launcher.js', 'build/launcher.css', 'assets/pixel-bot.png', 'assets/icon-128.png', ...['idle', 'blink', 'reading-left', 'reading-right', 'deciding', 'working', 'waiting', 'happy', 'concerned'].map(name => `assets/faces/${name}.svg`)]) files.set('/' + file, file);
+for (const file of ['sound-synth.js', 'tests/sounds.html', 'tests/sounds-preview.js', 'launcher.html', 'launcher-preview.js', 'tests/launcher-rendering.html', 'tests/launcher-rendering.js', 'build/launcher.js', 'build/launcher.css', 'assets/pixel-bot.png', 'assets/icon-128.png', ...['idle', 'blink', 'reading-left', 'reading-right', 'deciding', 'working', 'waiting', 'happy', 'concerned', 'listening', 'inspecting', 'puzzled', 'navigating', 'attentive', 'deciding-right'].map(name => `assets/faces/${name}.svg`)]) files.set('/' + file, file);
 const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 Object.assign(types, { wasm: 'application/wasm', riv: 'application/octet-stream', svg: 'image/svg+xml', png: 'image/png', md: 'text/plain; charset=utf-8' });
-export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || defaultModels.openrouter, geminiApiKey = process.env.GEMINI_API_KEY, geminiModel = process.env.GEMINI_MODEL || defaultModels.gemini, extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
+export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, model = process.env.OPENROUTER_MODEL || defaultModels.openrouter, geminiApiKey = process.env.GEMINI_API_KEY, geminiModel = process.env.GEMINI_MODEL || defaultModels.gemini, groqApiKey = process.env.GROQ_API_KEY, groqModel = process.env.GROQ_MODEL || defaultModels.groq, extensionId = process.env.RELAY_EXTENSION_ID, fetchImpl = fetch } = {}) {
   const origin = /^[a-p]{32}$/.test(extensionId || '') ? `chrome-extension://${extensionId}` : null;
   let generating = false;
   const json = (response, status, body) => {
@@ -35,7 +35,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
     response.end(JSON.stringify(body));
   };
   return createServer(async (request, response) => {
-    const pathname = new URL(request.url, 'http://localhost').pathname;
+    const { pathname, searchParams } = new URL(request.url, 'http://localhost');
     if (['/api/llm/script', '/api/llm/config'].includes(pathname)) {
       if (!origin) { json(response, 503, { error: 'Set RELAY_EXTENSION_ID to the ID shown in chrome://extensions, then restart the server.' }); return; }
       if (request.headers.origin !== origin) { json(response, 403, { error: 'This origin is not authorized to use the ClickFlow API.' }); return; }
@@ -48,7 +48,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
         // Chrome can omit Origin on extension GET requests. The panel uses a read-only
         // POST so the browser supplies Origin; both methods enforce the same exact ID.
         if (!['GET', 'POST'].includes(request.method)) { json(response, 405, { error: 'Use GET or POST.' }); return; }
-        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel })); return;
+        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel, groqApiKey, groqModel, includeGroq: searchParams.get('version') === '2' })); return;
       }
       if (request.method !== 'POST') { json(response, 405, { error: 'Use POST.' }); return; }
       if (!request.headers['content-type']?.startsWith('application/json')) { json(response, 415, { error: 'Use application/json.' }); return; }
@@ -72,7 +72,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
           response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
           response.write('\n');
         }
-        try { json(response, 200, await generateScript(body, { apiKey, model, geminiApiKey, geminiModel, fetchImpl, signal: controller.signal })); }
+        try { json(response, 200, await generateScript(body, { apiKey, model, geminiApiKey, geminiModel, groqApiKey, groqModel, fetchImpl, signal: controller.signal })); }
         finally { generating = false; response.removeListener('close', disconnected); }
       } catch (error) { json(response, error.status || 500, { error: error instanceof APIError ? error.message : 'ClickFlow could not process this request.', ...(error instanceof APIError && error.code ? { code: error.code } : {}), ...(typeof error.action === 'string' ? { action: error.action } : {}), ...(typeof error.script === 'string' ? { script: error.script } : {}) }); }
       return;

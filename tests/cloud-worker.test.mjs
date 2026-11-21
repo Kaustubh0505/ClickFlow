@@ -16,12 +16,12 @@ test('hosted route rejects invalid origin, missing key and exhausted quota befor
   assert.equal((await worker.fetch(request(task), { ...env, REQUEST_LIMIT: { limit: async () => ({success: false}) } })).status, 429);
 });
 
-for (const provider of ['openrouter', 'gemini']) {
+for (const provider of ['openrouter', 'gemini', 'groq']) {
   test('hosted route forwards a request-scoped key to ' + provider, async t => {
     const script = JSON.stringify({status: 'done', action: '', reason: 'Checked'});
     const gemini = provider === 'gemini';
     t.mock.method(globalThis, 'fetch', async (url, init) => {
-      assert.equal(new URL(url).hostname, gemini ? 'generativelanguage.googleapis.com' : 'openrouter.ai');
+      assert.equal(new URL(url).hostname, ({ gemini: 'generativelanguage.googleapis.com', openrouter: 'openrouter.ai', groq: 'api.groq.com' })[provider]);
       assert.equal(init.headers[gemini ? 'x-goog-api-key' : 'Authorization'], gemini ? 'sample-key' : 'Bearer sample-key');
       assert.equal(init.body.includes('sample-key'), false);
       return Response.json(gemini ? { candidates: [{finishReason:'STOP', content:{parts:[{text:script}]}}] } :
@@ -31,3 +31,80 @@ for (const provider of ['openrouter', 'gemini']) {
     assert.equal((await response.json()).status, 'done');
   });
 }
+
+test('Every provider surfaces invalid completed decisions and gets the shared correction prompt', async t => {
+  const invalid = JSON.stringify({ status: 'continue', action: 'relay.click(e1)', reason: '' });
+  const valid = JSON.stringify({ status: 'continue', action: 'relay.click("e1");', reason: '' });
+  let provider, calls;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const prompt = JSON.parse(init.body), direct = provider === 'gemini';
+    const correction = calls++ > 0;
+    const system = direct ? prompt.systemInstruction.parts[0].text : prompt.messages[0].content;
+    const context = JSON.parse(direct ? prompt.contents[0].parts[0].text : prompt.messages[1].content);
+    if (correction) {
+      assert.match(system, /FORMAT CORRECTION/);
+      assert.equal(context.recoveryContext.code, 'INVALID_DECISION');
+      assert.equal(context.recoveryContext.action, '');
+      assert.ok(!init.body.includes('relay.click(e1)'));
+    }
+    const text = correction ? valid : invalid;
+    return Response.json(direct ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] } :
+      { choices: [{ finish_reason: 'stop', message: { content: text } }] });
+  });
+  for (provider of ['gemini', 'openrouter', 'groq']) {
+    calls = 0;
+    const first = await worker.fetch(request({ ...task, provider }), env);
+    const error = await first.json();
+    assert.equal(error.code, 'INVALID_DECISION');
+    assert.equal(error.script, invalid);
+    assert.equal(calls, 1);
+    const retry = { ...task, provider, snapshotId: 'fresh', observation: { events: ['no_filtered_change'], details: [], lastAction: 'none' },
+      recoveryContext: { code: 'INVALID_DECISION', message: 'Correct the response.', action: '', attempt: 2, dispatchState: 'not_dispatched', inputMode: 'dom' } };
+    const corrected = await worker.fetch(request(retry), env);
+    assert.equal((await corrected.json()).action, 'relay.click("e1");');
+    const leaked = await worker.fetch(request({ ...retry, recoveryContext: { ...retry.recoveryContext, action: invalid } }), env);
+    assert.match((await leaked.json()).error, /Format correction requires/);
+    assert.equal(calls, 2);
+  }
+});
+
+test('hosted configuration exposes Groq to version 2 clients', async () => {
+  for (const [query, ids] of [['', ['openrouter', 'gemini']], ['?version=2', ['openrouter', 'gemini', 'groq']]]) {
+    const result = await worker.fetch(new Request('https://example.test/api/llm/config' + query, { method: 'POST', headers }), env);
+    assert.deepEqual((await result.json()).providers.map(item => item.id), ids);
+  }
+});
+
+test('voice route validates audio, limits requests, and returns only transcript text', async t => {
+  const speech = Buffer.alloc(48);
+  speech.write('RIFF', 0); speech.writeUInt32LE(40, 4);
+  speech.write('WAVEfmt ', 8); speech.writeUInt32LE(16, 16);
+  speech.writeUInt16LE(1, 20); speech.writeUInt16LE(1, 22);
+  speech.writeUInt32LE(16000, 24); speech.writeUInt32LE(32000, 28);
+  speech.writeUInt16LE(2, 32); speech.writeUInt16LE(16, 34);
+  speech.write('data', 36); speech.writeUInt32LE(4, 40);
+  speech.writeInt16LE(512, 44);
+  const run = t.mock.fn(async (model, options) => {
+    assert.equal(model, '@cf/openai/whisper-large-v3-turbo');
+    assert.equal(options.audio, speech.toString('base64'));
+    assert.equal(options.vad_filter, true);
+    assert.equal(options.language, 'en');
+    return { text: ' Check the fixture. ', extra: 'ignored' };
+  });
+  const bindings = { ...env, AI: { run }, VOICE_LIMIT: { limit: async () => ({ success: true }) } };
+  const upload = (body, origin = headers.Origin) => new Request('https://example.test/api/voice/transcribe', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'audio/wav' }, body,
+  });
+  assert.equal((await worker.fetch(upload(speech, 'https://site.test'), bindings)).status, 403);
+  assert.equal((await worker.fetch(upload(Buffer.alloc(48)), bindings)).status, 400);
+  assert.equal((await worker.fetch(upload(Buffer.alloc(1024 * 1024 + 1)), bindings)).status, 413);
+  assert.equal((await worker.fetch(upload(speech), { ...bindings, VOICE_LIMIT: { limit: async () => ({success: false}) } })).status, 429);
+  const silent = Buffer.from(speech);
+  silent.writeInt16LE(0, 44);
+  assert.deepEqual(await (await worker.fetch(upload(silent), bindings)).json(), { text: '' });
+  assert.equal(run.mock.callCount(), 0);
+  const response = await worker.fetch(upload(speech), bindings);
+  assert.deepEqual(await response.json(), { text: 'Check the fixture.' });
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(run.mock.callCount(), 1);
+});
