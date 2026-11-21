@@ -7,16 +7,17 @@ const recovery = globalThis.RelayRecovery;
 const image = 'data:image/jpeg;base64,/9j/2Q==';
 const base = { task: 'Fill Name', snapshotId: 's1', snapshotText: 'page "Draft"\n[e1] textbox "Name" empty editor=native actions=type,fill,clear,selectText,focus', history: [] };
 const observation = { events: ['no_filtered_change'], details: [], lastAction: 'none' };
-const rejected = (code = 'UNKNOWN_REFERENCE', attempt = 1, inputMode = 'dom') => ({ code, attempt, inputMode, dispatchState: 'not_dispatched', message: 'Proposal rejected before dispatch.', action: 'relay.click("e99");' });
+const rejected = (code = 'UNKNOWN_REFERENCE', attempt = 1, inputMode = 'dom') => ({ code, attempt, inputMode, dispatchState: 'not_dispatched', message: 'Proposal rejected before dispatch.', action: code === 'INVALID_DECISION' ? '' : 'relay.click("e99");' });
 const observe = (text, document = 'doc1', url = 'https://example.test/', occluded = 0) => recovery.observe({ snapshotText: text, url, stats: { rejections: { occluded } } }, document);
 
-test('Every recoverable code has a deterministic first mode and visual second mode', () => {
+test('Recovery modes escalate page failures and keep format corrections text-only', () => {
   const visual = ['TARGET_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS'];
   for (const code of recovery.codes) {
     assert.equal(recovery.mode(rejected(code), observation), visual.includes(code) ? 'visual' : 'dom', code);
-    assert.equal(recovery.mode(rejected(code, 2), observation), 'visual', code);
-    for (const event of ['initial_observation', 'dialogs_changed', 'occlusion_increased']) assert.equal(recovery.mode(rejected(code), { ...observation, events: [event] }), 'visual');
-    assert.equal(recovery.mode(rejected(code), observation, true), 'visual');
+    const escalatedMode = code === 'INVALID_DECISION' ? 'dom' : 'visual';
+    assert.equal(recovery.mode(rejected(code, 2), observation), escalatedMode, code);
+    for (const event of ['initial_observation', 'dialogs_changed', 'occlusion_increased']) assert.equal(recovery.mode(rejected(code), { ...observation, events: [event] }), escalatedMode);
+    assert.equal(recovery.mode(rejected(code), observation, true), escalatedMode);
   }
 });
 test('Semantic observations ignore reference/profile renumbering and inline/shared formatting', () => {
@@ -55,8 +56,13 @@ test('New DOM recovery omits images, visual recovery requires them, and legacy r
     validateRequest(body);
     if (firstMode === 'dom') assert.throws(() => validateRequest({ ...body, screenshot: image }), /DOM-only/);
     else assert.throws(() => validateRequest({ ...body, screenshot: undefined }), /fresh screenshot/);
-    validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 2, 'visual') });
-    assert.throws(() => validateRequest({ ...base, observation, recoveryContext: rejected(code, 2, 'dom') }), /input mode/);
+    if (code === 'INVALID_DECISION') {
+      validateRequest({ ...base, observation, recoveryContext: rejected(code, 2) });
+      assert.throws(() => validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 2, 'visual') }), /input mode/);
+    } else {
+      validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 2, 'visual') });
+      assert.throws(() => validateRequest({ ...base, observation, recoveryContext: rejected(code, 2, 'dom') }), /input mode/);
+    }
   }
   const legacy = { code: 'DETACHED_TARGET', message: 'Detached', action: '' };
   validateRequest({ ...base, recoveryContext: legacy, screenshot: image });
