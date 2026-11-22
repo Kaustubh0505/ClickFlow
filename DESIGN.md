@@ -29,3 +29,9 @@ Aligned local SVG face poses cover the original visor while retaining the PNG sh
 ## Audio feedback
 
 Short sine-tone cues use shaped attack and release envelopes. The shared controller deduplicates events before a single offscreen player synthesizes them. The default volume is 20%. Higher-priority questions, completion reports and errors replace routine cues. No thinking loop or delayed queue is used. Settings includes mute, volume and a sound test. Visual progress and expressions remain available independently of playback.
+
+## Product website
+
+The static marketing page in `website/` uses an off-white canvas, dark ink system type and violet action controls. Its launch workspace is the main illustration and a playable local demo. Orbital line art belongs to the workspace cover, while the pixel assistant and its status identify each action. A two-column hero becomes a single reading column on phones. Cursor travel uses a short transform transition and changes to immediate placement when reduced motion is enabled.
+
+Website motion uses the installed Motion vanilla API. Build its local bundle with `npm run build:website` before serving `website/`. Entrances run once, related cards stagger by 60 milliseconds, and demo playback owns action timing. Reduced motion immediately applies final visual states and removes smooth scrolling.

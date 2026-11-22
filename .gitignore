@@ -11,3 +11,5 @@ qa/*.json
 
 .wrangler/
 .dev.vars*
+
+website/assets/site-motion.js
