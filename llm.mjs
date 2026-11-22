@@ -72,12 +72,11 @@ export function buildInstruction({ tabActions = false, destinationRequests = fal
 export class APIError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-export const defaultModels = Object.freeze({ openrouter: 'nvidia/nemotron-3.5-super-vl:free', gemini: 'gemini-3.8-flash', groq: 'qwen/qwen3.8-27b' });
-export function providerConfiguration({ apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, groqApiKey, groqModel = defaultModels.groq, includeGroq = false } = {}) {
+export const defaultModels = Object.freeze({ openrouter: 'nvidia/nemotron-3.5-super-vl:free', gemini: 'gemini-3.8-flash' });
+export function providerConfiguration({ apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini } = {}) {
   return { providers: [
     { id: 'openrouter', name: 'OpenRouter', model, configured: Boolean(apiKey?.trim()) },
     { id: 'gemini', name: 'Google Gemini (direct)', model: geminiModel, configured: Boolean(geminiApiKey?.trim()) },
-    ...(includeGroq ? [{ id: 'groq', name: 'Groq', model: groqModel, configured: Boolean(groqApiKey?.trim()) }] : []),
   ] };
 }
 function validateTabContext(body) {
@@ -108,7 +107,7 @@ export function validateRequest(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.task !== 'string' || !body.task.trim() || body.task.length > 2000 || typeof body.snapshotId !== 'string' || !/^[\w-]{1,100}$/.test(body.snapshotId) || typeof body.snapshotText !== 'string' || !body.snapshotText.trim() || body.snapshotText.length > 12000) {
     throw new APIError(400, 'Provide a task (up to 2,000 characters), snapshotId, and snapshotText (up to 12,000 characters).');
   }
-  if (body.provider !== undefined && !['openrouter', 'gemini', 'groq'].includes(body.provider)) throw new APIError(400, 'Unknown provider. Choose openrouter, gemini or groq.');
+  if (body.provider !== undefined && !['openrouter', 'gemini'].includes(body.provider)) throw new APIError(400, 'Unknown provider. Choose openrouter or gemini.');
   if (body.destinationSupported !== undefined && typeof body.destinationSupported !== 'boolean') throw new APIError(400, 'destinationSupported must be a boolean.');
   if (body.confirmationSupported !== undefined && typeof body.confirmationSupported !== 'boolean') throw new APIError(400, 'confirmationSupported must be a boolean.');
   if (body.history !== undefined && (!Array.isArray(body.history) || body.history.length > 10 || body.history.some((entry) => !entry || typeof entry !== 'object' || Object.keys(entry).sort().join(',') !== 'command,outcome,target,url' || typeof entry.command !== 'string' || entry.command.length > 4000 || typeof entry.target !== 'string' || entry.target.length > 500 || !['dispatched', 'unconfirmed'].includes(entry.outcome) || typeof entry.url !== 'string' || entry.url.length > 4096))) throw new APIError(400, 'Invalid execution history.');
@@ -156,20 +155,18 @@ function incompleteResponse(provider, finish) {
   return new APIError(502, `${provider} ${label} (finish reason: ${reason || 'missing'}). No action ran at this step.`);
 }
 
-export async function generateScript(body, { apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, groqApiKey, groqModel = defaultModels.groq, fetchImpl = fetch, timeoutMs = 120000, signal } = {}) {
+export async function generateScript(body, { apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, fetchImpl = fetch, timeoutMs = 120000, signal } = {}) {
   validateRequest(body);
   const provider = body.provider ?? 'openrouter';
-  const gemini = provider === 'gemini', groq = provider === 'groq';
+  const gemini = provider === 'gemini';
   const { name: providerName, key: selectedKey, model: selectedModel } = {
     openrouter: { name: 'OpenRouter', key: apiKey, model },
     gemini: { name: 'Google Gemini', key: geminiApiKey, model: geminiModel },
-    groq: { name: 'Groq', key: groqApiKey, model: groqModel },
   }[provider];
   const envPrefix = provider.toUpperCase();
   const endpoint = {
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
     gemini: `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`,
-    groq: 'https://api.groq.com/openai/v1/chat/completions',
   }[provider];
   if (!selectedKey?.trim()) throw new APIError(503, `${envPrefix}_API_KEY is missing from the ClickFlow server environment.`);
   if (!(gemini ? /^[a-zA-Z0-9._-]+$/ : /^[a-zA-Z0-9._:/-]+$/).test(selectedModel)) throw new APIError(503, `${envPrefix}_MODEL is invalid.`);
@@ -202,7 +199,7 @@ export async function generateScript(body, { apiKey, model = defaultModels.openr
       } : {
         model: selectedModel,
         messages: [{ role: 'system', content: systemInstruction }, { role: 'user', content }],
-        ...(groq ? { max_completion_tokens: 4096, response_format: { type: 'json_object' } } : { max_tokens: 4096 }),
+        max_tokens: 4096,
         stream: false,
       }),
     });
@@ -210,7 +207,6 @@ export async function generateScript(body, { apiKey, model = defaultModels.openr
     if ([502, 503, 504].includes(response.status)) {
       throw Object.assign(new APIError(503, `${providerName} is temporarily unavailable (HTTP ${response.status}).`), { code: 'PROVIDER_TEMPORARY' });
     }
-    if (groq && [401, 403].includes(response.status)) throw new APIError(response.status, 'Groq rejected the API key or model access. Check your Groq key and account.');
     if (!response.ok) throw new APIError(response.status === 429 ? 429 : 502, response.status === 429 ? `${providerName} rate limit reached. Try again later.` : `${providerName} returned HTTP ${response.status}. Check the API key, model, and account access.`);
     let data;
     try { data = await response.json(); } catch (error) {

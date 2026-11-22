@@ -16,12 +16,12 @@ test('hosted route rejects invalid origin, missing key and exhausted quota befor
   assert.equal((await worker.fetch(request(task), { ...env, REQUEST_LIMIT: { limit: async () => ({success: false}) } })).status, 429);
 });
 
-for (const provider of ['openrouter', 'gemini', 'groq']) {
+for (const provider of ['openrouter', 'gemini']) {
   test('hosted route forwards a request-scoped key to ' + provider, async t => {
     const script = JSON.stringify({status: 'done', action: '', reason: 'Checked'});
     const gemini = provider === 'gemini';
     t.mock.method(globalThis, 'fetch', async (url, init) => {
-      assert.equal(new URL(url).hostname, ({ gemini: 'generativelanguage.googleapis.com', openrouter: 'openrouter.ai', groq: 'api.groq.com' })[provider]);
+      assert.equal(new URL(url).hostname, ({ gemini: 'generativelanguage.googleapis.com', openrouter: 'openrouter.ai' })[provider]);
       assert.equal(init.headers[gemini ? 'x-goog-api-key' : 'Authorization'], gemini ? 'sample-key' : 'Bearer sample-key');
       assert.equal(init.body.includes('sample-key'), false);
       return Response.json(gemini ? { candidates: [{finishReason:'STOP', content:{parts:[{text:script}]}}] } :
@@ -51,7 +51,7 @@ test('Every provider surfaces invalid completed decisions and gets the shared co
     return Response.json(direct ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] } :
       { choices: [{ finish_reason: 'stop', message: { content: text } }] });
   });
-  for (provider of ['gemini', 'openrouter', 'groq']) {
+  for (provider of ['gemini', 'openrouter']) {
     calls = 0;
     const first = await worker.fetch(request({ ...task, provider }), env);
     const error = await first.json();
@@ -68,8 +68,8 @@ test('Every provider surfaces invalid completed decisions and gets the shared co
   }
 });
 
-test('hosted configuration exposes Groq to version 2 clients', async () => {
-  for (const [query, ids] of [['', ['openrouter', 'gemini']], ['?version=2', ['openrouter', 'gemini', 'groq']]]) {
+test('hosted configuration exposes supported providers to all clients', async () => {
+  for (const [query, ids] of [['', ['openrouter', 'gemini']], ['?version=2', ['openrouter', 'gemini']]]) {
     const result = await worker.fetch(new Request('https://example.test/api/llm/config' + query, { method: 'POST', headers }), env);
     assert.deepEqual((await result.json()).providers.map(item => item.id), ids);
   }

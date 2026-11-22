@@ -9,8 +9,8 @@
   }
   async function run(task, onProgress, { provider = 'openrouter', tabId, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
     if (busy) throw new Error('A task is already running.');
-    if (!['openrouter', 'gemini', 'groq'].includes(provider)) throw new Error('Unknown model provider.');
-    const providerName = ({ gemini: 'Google Gemini', openrouter: 'OpenRouter', groq: 'Groq' })[provider];
+    if (!['openrouter', 'gemini'].includes(provider)) throw new Error('Unknown model provider.');
+    const providerName = ({ gemini: 'Google Gemini', openrouter: 'OpenRouter' })[provider];
     busy = true;
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext, contextChange, browserTabs, pinnedWindowId, confirmation = null, clearReview = null, reviewSequence = 0, previousObservation = null, lastOutcome = 'none', uncertainAtRetry = false, destinationCaptureRetries = 0;

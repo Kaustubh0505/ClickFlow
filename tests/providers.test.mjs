@@ -223,47 +223,14 @@ test('A panel opened during execution loads provider metadata while keeping prov
    assert.equal(calls, 0);
  });
 
-test('Groq uses its own credential, JSON mode, and the common decision validator', async () => {
-  for (const screenshot of [undefined, image]) {
-    const decision = await generateScript({ ...request, provider: 'groq', screenshot }, {
-      groqApiKey: 'groq-fixture', geminiApiKey: 'gemini-fixture', apiKey: 'router-fixture',
-      fetchImpl: async (url, init) => {
-        assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
-        assert.equal(init.headers.Authorization, 'Bearer groq-fixture');
-        const body = JSON.parse(init.body);
-        assert.equal(body.model, 'qwen/qwen3.8-27b');
-        assert.deepEqual(body.response_format, { type: 'json_object' });
-        const content = body.messages.at(-1).content;
-        if (screenshot) assert.equal(content[1].image_url.url, screenshot);
-        else assert.equal(typeof content, 'string');
-        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: answer } }] });
-      }
-    });
-    assert.equal(decision.action, 'relay.click("e1");');
-  }
-  const invoke = fetchImpl => generateScript({ ...request, provider: 'groq' }, { groqApiKey: 'fixture', fetchImpl });
-  await assert.rejects(invoke(async () => new Response(null, { status: 503 })), { code: 'PROVIDER_TEMPORARY' });
-  await assert.rejects(invoke(async () => new Response(null, { status: 429 })), /Groq rate limit/);
-  await assert.rejects(invoke(async () => new Response(null, { status: 401 })), /Groq rejected the API key/);
-  await assert.rejects(invoke(async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{}' } }] })), /Groq did not return a valid/);
-});
 
-test('Settings preserve a Groq preference while an older backend still serves Gemini', async () => {
-  let saved = 'groq';
+test('Settings reset an unsupported saved provider to OpenRouter', async () => {
+  let saved = 'removed-provider';
   const storage = { ready: Promise.resolve(), getItem: () => saved, setItem: (_key, value) => { saved = value; } };
-  let upgraded = false;
-  const manager = await settings({ storage, fetchImpl: async url => {
-    assert.match(url, /config\?version=2$/);
-    return Response.json(providerConfiguration({ groqApiKey: 'fixture', geminiApiKey: 'fixture', includeGroq: upgraded }));
-  } });
+  const manager = await settings({ storage, fetchImpl: async () => Response.json(providerConfiguration({ apiKey: 'fixture' })) });
   await manager.refresh();
-  assert.equal(manager.selection().unavailable, true);
-  assert.equal(manager.ready, false);
-  manager.select('gemini');
+  assert.equal(saved, 'openrouter');
+  assert.equal(manager.selection().id, 'openrouter');
   assert.equal(manager.ready, true);
-  manager.select('groq');
-  upgraded = true;
-  await manager.refresh();
-  assert.equal(manager.selection().id, 'groq');
-  assert.equal(manager.ready, true);
+  assert.deepEqual(Array.from(manager.state().providers, item => item.id), ['openrouter', 'gemini']);
 });

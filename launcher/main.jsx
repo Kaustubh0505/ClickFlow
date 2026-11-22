@@ -72,7 +72,7 @@ function Launcher() {
   const busy = Boolean(execution?.running), stateMood = voiceState.phase === 'recording' ? 'listening' : expressionFor(execution), mood = stateMood === 'happy' && celebrated ? 'idle' : stateMood;
   const providerId = (busy && shared.task?.provider) || globalThis.ClickFlowStorage?.getItem('clickflow-provider') || 'openrouter';
   const provider = config?.providers?.find(item => item.id === providerId);
-  const providerLabel = { openrouter: 'OpenRouter', gemini: 'Gemini', groq: 'Groq' }[providerId];
+  const providerLabel = { openrouter: 'OpenRouter', gemini: 'Gemini' }[providerId];
   const ready = preview || Boolean(provider?.configured && !config?.error);
   const generating = ['Generating action', 'Generating next action'].includes(execution?.status);
   const phase = generating ? 'Generate action' : execution?.status || 'Ready';
@@ -194,7 +194,7 @@ function Launcher() {
     if (preview) setShared({ execution: { status: 'Stopped', detail: 'Stopped by user.', running: false } });
     else RelayExtension.stop();
   }
-  const detail = error || config?.error || (!ready && config ? (provider?.unavailable ? 'Groq requires an updated ClickFlow backend.' : 'Set up your provider in the side panel.') : execution?.detail);
+  const detail = error || config?.error || (!ready && config ? 'Set up your provider in the side panel.' : execution?.detail);
   return <MotionConfig reducedMotion="user">
     {!visible && preview ? <button className="restore-preview" onClick={() => setVisible(true)}>Show ClickFlow</button> : null}
     {visible ? <motion.section ref={shell} className={`launcher ${preview ? 'preview-launcher' : ''}`} aria-label="ClickFlow assistant"

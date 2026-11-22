@@ -5,7 +5,7 @@
   if (!host) return;
   const base = new URL(host).origin;
   const slot = provider => {
-    if (!['gemini', 'openrouter', 'groq'].includes(provider)) throw new Error('Unknown provider.');
+    if (!['gemini', 'openrouter'].includes(provider)) throw new Error('Unknown provider.');
     return 'clickflow-private-key-' + provider;
   };
   // Keep credentials in extension-origin IndexedDB, separate from shared

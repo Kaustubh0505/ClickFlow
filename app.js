@@ -22,10 +22,10 @@ function renderProviderSettings() {
   $('#connect-provider').hidden = !cloud || selected.configured || Boolean(extension?.busy);
   $('label[for="cloud-key"]').textContent = selected.name + ' API key';
   for (const id of ['cloud-key', 'save-cloud-key', 'forget-cloud-key']) $('#' + id).disabled = Boolean(extension?.busy);
-  const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY', groq: 'GROQ_API_KEY' }[selected.id];
-  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || (selected.unavailable ? 'Groq requires an updated ClickFlow backend.' : '') || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
+  const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
+  $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
   if (extension) {
-    $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter', groq: 'Groq' }[selected.id];
+    $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
     $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
     $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to ten commands. Provider quotas apply.`;
     $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
@@ -360,7 +360,7 @@ $('#test-connection').addEventListener('click', async () => {
     const selected = metadata.providers?.find(item => item.id === provider);
     auth.textContent = 'Extension authorized';
     current = model;
-    if (!selected) throw Error(provider === 'groq' ? 'Groq requires an updated ClickFlow backend.' : 'Invalid provider configuration.');
+    if (!selected) throw Error('Invalid provider configuration.');
     if (!(cloud ? await cloud.hasKey(provider) : selected.configured)) throw Error('Save a provider key first.');
     model.textContent = 'Model response · checking';
     const snapshotId = crypto.randomUUID();

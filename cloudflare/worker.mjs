@@ -28,8 +28,8 @@ export default {
       'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' } });
     if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
     if (path === '/api/voice/transcribe') return transcribeVoice(request, env, json);
-    const models = { model: env.OPENROUTER_MODEL, geminiModel: env.GEMINI_MODEL, groqModel: env.GROQ_MODEL };
-    if (path.endsWith('/config')) return json(providerConfiguration({ ...models, includeGroq: searchParams.get('version') === '2' }));
+    const models = { model: env.OPENROUTER_MODEL, geminiModel: env.GEMINI_MODEL };
+    if (path.endsWith('/config')) return json(providerConfiguration({ ...models }));
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'Use application/json.' }, 415);
     const key = /^Bearer ([!-~]{1,2048})$/.exec(request.headers.get('Authorization') || '')?.[1];
     if (!key) return json({ error: 'Add your provider key in Settings.' }, 401);
@@ -40,7 +40,7 @@ export default {
       : { error: 'ClickFlow could not process this request.' };
     try {
       const body = await readPayload(request);
-      const credential = { gemini: 'geminiApiKey', openrouter: 'apiKey', groq: 'groqApiKey' };
+      const credential = { gemini: 'geminiApiKey', openrouter: 'apiKey' };
       if (!Object.hasOwn(credential, body?.provider)) throw new APIError(400, 'Select a provider.');
       const options = { [credential[body.provider]]: key };
       // Send a first byte immediately for long model requests from Chrome workers.

@@ -424,7 +424,7 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
     if (scenario === 'format-tab' && sent.recoveryContext) tab = { ...tab, id: 8 };
     if (scenario === 'format-always' || (scenario === 'format-once' && requests.length === 2) ||
         (scenario === 'format-tab' && requests.length === 1) || scenario === 'format-typed-quota') {
-      const providerName = { gemini: 'Google Gemini', openrouter: 'OpenRouter', groq: 'Groq' }[sent.provider];
+      const providerName = { gemini: 'Google Gemini', openrouter: 'OpenRouter' }[sent.provider];
       const error = `${providerName} did not return a valid ClickFlow script: Invalid ClickFlow command syntax. Use raw relay commands with JSON-quoted arguments and semicolons.`;
       const code = scenario === 'format-typed-quota' ? 'RATE_LIMIT' : messageOnly ? undefined : 'INVALID_DECISION';
       const status = scenario === 'format-typed-quota' ? 429 : messageOnly ? 502 : 200;
@@ -497,7 +497,7 @@ test('LLM action envelope accepts escaped commands and empty actions, rejecting 
 });
 
 test('Malformed decisions are corrected against fresh DOM while preserving dispatched history', async () => {
-  for (const provider of ['gemini', 'openrouter', 'groq']) for (const messageOnly of [false, true]) {
+  for (const provider of ['gemini', 'openrouter']) for (const messageOnly of [false, true]) {
     const h = await bridge('format-once', { messageOnly });
     await h.run('search', state => {
       h.progress.push(state);
