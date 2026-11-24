@@ -17,7 +17,23 @@ async function readPayload(request) {
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
-    if (!/^[a-p]{32}$/.test(env.RELAY_EXTENSION_ID || '') || origin !== 'chrome-extension://' + env.RELAY_EXTENSION_ID) {
+
+    // Allow any installed Chrome extension by default.
+    // If RELAY_EXTENSION_ID is set in env, restrict to that specific extension ID only.
+    const allowedOrigin = (() => {
+      const id = env.RELAY_EXTENSION_ID?.trim();
+      if (id) {
+        // Env var is set: validate it and require exact match (original strict mode).
+        if (!/^[a-z]{32}$/.test(id)) return null; // misconfigured var – deny all
+        return 'chrome-extension://' + id;
+      }
+      // No env var set: accept any chrome-extension:// origin so every
+      // user who installs the extension from the Web Store can use it.
+      if (origin && /^chrome-extension:\/\/[a-z]{32}$/.test(origin)) return origin;
+      return null;
+    })();
+
+    if (!allowedOrigin || origin !== allowedOrigin) {
       return Response.json({ error: 'Extension origin unavailable or unauthorized.' }, { status: 403 });
     }
     const headers = { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Cache-Control': 'no-store' };
