@@ -157,7 +157,7 @@
       chrome.tabs.onUpdated?.addListener(updated);
       chrome.tabs.onDetached?.addListener(detached); chrome.windows?.onFocusChanged?.addListener(focused);
       chrome.permissions?.onRemoved?.addListener(permissionRemoved); globalThis.addEventListener?.('pagehide', closedPanel);
-      for (step = 1; step <= 13; step++) {
+      for (step = 1; step <= 23; step++) {
         script = ''; pending = null;
         send('Reading page');
         await inject();
@@ -296,7 +296,7 @@
             const code = legacyInvalidDecision ? 'INVALID_DECISION' : body.code;
             script = code !== 'INVALID_DECISION' && typeof body.action === 'string' ? body.action : '';
             const temporary = body.code === 'PROVIDER_TEMPORARY' || /^(Google Gemini|OpenRouter) returned HTTP 50[234]\./.test(body.error || '');
-            if (temporary && step < 13) {
+            if (temporary && step < 23) {
               // Wait inside this run so the next iteration retains budgets, history and replay guards.
               await new Promise((resolve, reject) => {
                 const finish = error => {
@@ -321,19 +321,20 @@
           if (body.snapshotId !== snapshot.snapshotId) throw new Error('Response does not match the current snapshot.');
           try {
             decision = RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason,
-              ...(body.destination !== undefined ? { destination: body.destination } : {}) });
+              ...(body.destination !== undefined ? { destination: body.destination } : {}), ...(body.blockKind !== undefined ? { blockKind: body.blockKind } : {}) });
           } catch (error) {
             throw Object.assign(error, { code: 'INVALID_DECISION' });
           }
         }
         script = decision.action;
         if (decision.status === 'done') { send('Model reports complete', decision.reason); return; }
+        if (decision.status === 'blocked' && decision.blockKind === 'missing_information') { send('Blocked', decision.reason); return; }
         if (decision.status === 'blocked') throw Object.assign(new Error(decision.reason), { code: 'MODEL_BLOCKED' });
         if (uncertainAtRetry) {
           send('Review needed', 'An earlier action has an unconfirmed outcome. Check the website before starting a task for the remaining work.');
           return;
         }
-        if (history.length >= 10) throw new Error('Reached the limit of 10 dispatched commands.');
+        if (history.length >= 20) throw new Error('Reached the limit of 20 dispatched commands.');
         if (decision.destination) {
           if (!browserTabs) throw new Error('This task needs another website. Enable Tab actions in the side panel or open the destination manually.');
           const selected = await browserTabs.requestDestination(decision.destination, decision.reason, snapshot.navigationTargets || []);
@@ -527,7 +528,7 @@
             step--;
             continue;
           }
-          if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < 2 && step < 13) {
+          if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < 2 && step < 23) {
             const formatCorrection = error.code === 'INVALID_DECISION';
             if (formatCorrection) {
               // The provider already received any tab-transition context for this step.
@@ -555,7 +556,7 @@
           throw error;
         }
       }
-      throw new Error('Reached the limit of 13 model calls.');
+      throw new Error('Reached the limit of 23 model calls.');
     } catch (error) { send('Stopped', controller.signal.aborted ? stopReason : error.message); }
     finally {
       if (tab?.id != null) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowVisuals?.cancel() }).catch(() => {});

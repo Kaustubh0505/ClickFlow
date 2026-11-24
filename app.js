@@ -27,7 +27,7 @@ function renderProviderSettings() {
   if (extension) {
     $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
     $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
-    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to ten commands. Provider quotas apply.`;
+    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to twenty commands. Provider quotas apply.`;
     $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
   }
   updateInput();

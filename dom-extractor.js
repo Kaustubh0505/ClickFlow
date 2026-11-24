@@ -351,6 +351,7 @@
           : ariaChecked ?? 'false';
         states.push(checked === 'mixed' ? 'mixed' : checked === 'true' ? 'checked' : 'unchecked');
       }
+      if (node.getAttribute('aria-pressed') === 'true') states.push('selected');
       if (node.hasAttribute('aria-selected')) states.push(node.getAttribute('aria-selected') === 'true' ? 'selected' : 'selected=false');
       else if (node.localName === 'option' && node.selected) states.push('selected');
       if (node.hasAttribute('aria-expanded')) states.push(node.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed');
@@ -384,7 +385,7 @@
       if (nativeModals.includes(current) || (!nativeModals.length && ariaModals.includes(current))) { focusedModal = current; break; }
     }
     const activeModal = focusedModal || nativeModals.at(-1) || ariaModals.at(-1);
-    const isGroup = node => node?.matches?.('form,dialog,fieldset,section,[role="form"],[role="dialog"],[role="alertdialog"],[role="region"]');
+    const isGroup = node => node?.matches?.('form,dialog,fieldset,section,[role="radiogroup"],[role="group"],[role="form"],[role="dialog"],[role="alertdialog"],[role="region"]');
     const nearestGroup = node => {
       for (let current = composedParent(node); current; current = composedParent(current)) if (isGroup(current)) return current;
       return null;

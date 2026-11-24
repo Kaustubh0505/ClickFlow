@@ -82,7 +82,9 @@
       try { value = JSON.parse(value); } catch { throw new Error('Expected a JSON step decision.'); }
     }
     const requestingDestination = value?.status === 'needs_destination';
-    const keys = requestingDestination ? 'action,destination,reason,status' : 'action,reason,status';
+    const hasBlockKind = value?.blockKind !== undefined;
+    const keys = requestingDestination ? 'action,destination,reason,status' : hasBlockKind ? 'action,blockKind,reason,status' : 'action,reason,status';
+    if (hasBlockKind && (value.status !== 'blocked' || !['missing_context', 'missing_information'].includes(value.blockKind))) throw new Error('Invalid blocked reason category.');
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== keys || !['continue', 'needs_confirmation', 'done', 'blocked', 'needs_destination'].includes(value.status) || typeof value.action !== 'string' || typeof value.reason !== 'string' || value.reason.length > 500) throw new Error('Invalid ClickFlow decision fields.');
     const commands = value.action ? parse(value.action) : [];
     if (['continue', 'needs_confirmation'].includes(value.status) ? commands.length !== 1 : value.action !== '') throw new Error('Expected exactly one command for an action and an empty action for other decisions.');
@@ -93,7 +95,7 @@
       if (!candidate || Object.keys(candidate).sort().join(',') !== 'name,url' || typeof candidate.name !== 'string' || !candidate.name.trim() || candidate.name.length > 100 || typeof candidate.url !== 'string' || (candidate.url && !safeURL(candidate.url))) throw new Error('Invalid proposed website.');
       destination = { name: candidate.name.trim(), url: candidate.url ? safeURL(candidate.url) : '' };
     }
-    return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands), ...(destination ? { destination } : {}) });
+    return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands), ...(destination ? { destination } : {}), ...(hasBlockKind ? { blockKind: value.blockKind } : {}) });
   }
   function references(snapshotText) {
     return Array.from(snapshotText.matchAll(/^\[(e[1-9]\d*)\] /gm), (match) => match[1]);

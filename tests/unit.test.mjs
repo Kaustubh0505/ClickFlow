@@ -131,13 +131,13 @@ test('Manual retry observes fresh context, preserves history and consumes the re
   assert.equal(ctx.progress.at(-1).status, 'Model reports complete');
 });
 test('Loop stops on blocked output, repeats, run limit, cancellation and provider failure', async () => {
-  for (const [scenario, count, message] of [['blocked', 0, /Unavailable/], ['repeat', 2, /Repeated action/], ['limit', 10, /limit of 10/], ['cancel', 0, /Stopped by user/], ['provider-error', 0, /Provider unavailable/], ['multiple', 0, /No action ran at this step/], ['access', 0, /toolbar icon/], ['stale', 0, /changed/], ['loading-timeout', 0, /15 seconds/], ['request-timeout', 0, /timed out/]]) {
+  for (const [scenario, count, message] of [['blocked', 0, /Unavailable/], ['repeat', 2, /Repeated action/], ['limit', 20, /limit of 20/], ['cancel', 0, /Stopped by user/], ['provider-error', 0, /Provider unavailable/], ['multiple', 0, /No action ran at this step/], ['access', 0, /toolbar icon/], ['stale', 0, /changed/], ['loading-timeout', 0, /15 seconds/], ['request-timeout', 0, /timed out/]]) {
     const { run, progress, executed, requests } = await bridge(scenario);
     await run('search', (state) => progress.push(state));
     assert.equal(executed.length, count, scenario);
     assert.match(progress.at(-1).detail, message, scenario);
     assert.equal(progress.at(-1).running, false);
-    if (scenario === 'limit') assert.equal(requests.length, 11);
+    if (scenario === 'limit') assert.equal(requests.length, 21);
   }
 });
 test('Step envelope requires one action or an explicit terminal status', () => {
@@ -247,7 +247,7 @@ test('Recovery limits and consumed commands never replay actions', async () => {
   assert.equal(consumed.requests.length, 1); assert.equal(consumed.progress.at(-1).completed[0].outcome, 'unconfirmed');
   const capped = await bridge('limit-with-recovery');
   await capped.run('search', (state) => capped.progress.push(state));
-  assert.equal(capped.requests.length, 13); assert.equal(capped.executed.length, 10);
+  assert.equal(capped.requests.length, 23); assert.equal(capped.executed.length, 20);
   assert.equal(capped.screenshots, 2);
 });
 test('Visual recovery shares its budget across blocked, stale and no-progress failures', async () => {
