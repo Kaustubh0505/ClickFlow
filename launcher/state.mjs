@@ -2,7 +2,10 @@ export function expressionFor(execution) {
   const status = execution?.status || '';
   if (status === 'Provider unavailable' || status === 'Review needed') return 'puzzled';
   if (status === 'Awaiting confirmation') return 'attentive';
-  if (status === 'Verifying text change') return 'inspecting';
+  if (status === 'Replanning') return 'rethinking';
+  if (['Awaiting your answer', 'Resolving destination'].includes(status)) return 'curious';
+  if (status === 'Awaiting page access' || status === 'Tab actions required') return 'access';
+  if (['Verifying text change', 'Verifying selection'].includes(status)) return 'inspecting';
   if (['Opening tab', 'Switching tab', 'Loading destination page'].includes(status)) return 'navigating';
   if (execution?.needsReview || /Awaiting|Resolving/.test(status)) return 'waiting';
   if (/Model reports complete|Destination opened/.test(status)) return 'happy';

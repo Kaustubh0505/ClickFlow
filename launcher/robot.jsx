@@ -9,6 +9,9 @@ const gestures = {
   inspecting: { transform: 'rotate(3deg)' },
   navigating: { transform: 'translateX(2px) rotate(3deg)' },
   puzzled: { transform: 'rotate(-5deg)' },
+  rethinking: { transform: ['rotate(-1deg)', 'rotate(3deg)', 'rotate(0deg)'] },
+  curious: { transform: 'rotate(-5deg) translateY(-1px)' },
+  access: { transform: 'translateY(2px)' },
   idle: { transform: ['translateY(0px)', 'translateY(-2px)', 'translateY(0px)'] },
   reading: { transform: ['rotate(-1deg)', 'rotate(1deg)', 'rotate(-1deg)'] },
   thinking: { transform: ['rotate(-2deg)', 'rotate(0deg)', 'rotate(-2deg)'] },
@@ -48,7 +51,7 @@ export function Robot({ mood, dragging = false }) {
   const looping = ['idle', 'reading', 'thinking'].includes(mood);
   return <motion.span className={`robot-pose mood-${mood}`} aria-hidden="true" data-expression={mood}
     initial={false} animate={moving ? gestures[mood] : { transform: 'none' }}
-    transition={{ duration: moving ? looping ? 3.2 : mood === 'happy' ? 0.6 : 0.2 : 0, repeat: moving && looping ? Infinity : 0, ease: 'easeInOut' }}>
+    transition={{ duration: moving ? looping ? 3.2 : ['happy', 'rethinking'].includes(mood) ? 0.6 : 0.2 : 0, repeat: moving && looping ? Infinity : 0, ease: 'easeInOut' }}>
     <img className="pixel-robot" src={shellFailed ? 'assets/icon-128.png' : 'assets/pixel-bot.png'} draggable={false} alt=""
       onError={() => setShellFailed(true)} />
     {!faceFailed && !shellFailed && <img className="pixel-face" src={`assets/faces/${face}.svg`} draggable={false} alt="" onError={() => setFaceFailed(true)} />}
