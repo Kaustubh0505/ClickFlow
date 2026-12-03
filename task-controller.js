@@ -25,7 +25,7 @@
         await checkpoint();
       }
     })();
-    async function start({ requestId, task, tabId, provider }) {
+    async function start({ requestId, task, tabId, provider, preferredGeminiModel }) {
       await ready;
       if (typeof requestId !== 'string' || requestId.length > 100 || !requestId) throw new Error('Invalid request ID.');
       if (requests.has(requestId) || view.task?.requestId === requestId) return { runId: requests.get(requestId) || view.task.id, duplicate: true };
@@ -35,13 +35,17 @@
       cancelledStart = false;
       try {
         const config = await configuration();
+        if (config.error) throw new Error(config.error);
         const selected = config.providers.find(item => item.id === provider);
         if (!selected?.configured) throw new Error(`Configure ${selected?.name || 'the selected provider'} in Settings before starting.`);
+        const geminiModel = provider === 'gemini' && config.geminiModels?.length
+          ? (config.geminiModels.find(option => option.id === preferredGeminiModel)?.id ?? selected.model)
+          : undefined;
         const tab = await chrome.tabs.get(tabId);
         const [active] = await chrome.tabs.query({ windowId: tab.windowId, active: true });
         if (cancelledStart) throw new Error('Stopped by user.');
         if (active?.id !== tab.id || tab.incognito || !/^https?:\/\//.test(tab.url || '')) throw new Error('Select an authorized regular page before starting.');
-        view = { task: { id: crypto.randomUUID(), requestId, prompt: task.trim(), provider, tabId, windowId: tab.windowId, createdAt: Date.now(), context: true },
+        view = { task: { id: crypto.randomUUID(), requestId, prompt: task.trim(), provider, ...(geminiModel ? { geminiModel } : {}), tabId, windowId: tab.windowId, createdAt: Date.now(), context: true },
           execution: { running: true, status: 'Reading page', detail: '', step: 1, completed: [] }, clarification: null };
         await checkpoint(); emit();
         if (cancelledStart) {
@@ -56,7 +60,7 @@
         const runId = view.task.id;
         const operation = engine.run(task.trim(), state => {
           view.execution = state; emit(); checkpoint().catch(() => {});
-        }, { provider, tabId, onCheckpoint: checkpoint, onLog: log, onReviewSurface: waitForReviewSurface, getUIRevision: () => uiRevision,
+        }, { provider, geminiModel, tabId, onCheckpoint: checkpoint, onLog: log, onReviewSurface: waitForReviewSurface, getUIRevision: () => uiRevision,
           onTarget: async (target, options) => { view.task.tabId = target.id; view.task.windowId = target.windowId; emit(); return await onTarget(target, options); } });
         Promise.resolve(operation).catch(error => {
           view.execution = { ...view.execution, running: false, status: 'Stopped', detail: error.message };

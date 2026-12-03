@@ -7,7 +7,7 @@
     if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('Open a regular web page and click the ClickFlow toolbar icon on that tab.');
     return tab;
   }
-  async function run(task, onProgress, { provider = 'openrouter', tabId, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
+  async function run(task, onProgress, { provider = 'openrouter', geminiModel, tabId, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
     if (busy) throw new Error('A task is already running.');
     if (!['openrouter', 'gemini'].includes(provider)) throw new Error('Unknown model provider.');
     const providerName = ({ gemini: 'Google Gemini', openrouter: 'OpenRouter' })[provider];
@@ -270,7 +270,7 @@
           try {
             // Message-only servers may not recognize INVALID_DECISION in request context.
             const requestRecoveryContext = legacyFormatRetry ? undefined : recoveryContext;
-            const payload = { provider, confirmationSupported: true, destinationSupported: Boolean(globalThis.RelayDestinations), ...(typeof snapshot.blockingOverlay === 'boolean' ? { pageRecovery: { back: canBack, overlay: snapshot.blockingOverlay } } : {}), task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, observation, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(requestRecoveryContext ? { recoveryContext: requestRecoveryContext } : {}), ...(screenshot ? { screenshot } : {}) };
+            const payload = { provider, geminiModel, confirmationSupported: true, destinationSupported: Boolean(globalThis.RelayDestinations), ...(typeof snapshot.blockingOverlay === 'boolean' ? { pageRecovery: { back: canBack, overlay: snapshot.blockingOverlay } } : {}), task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, observation, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(requestRecoveryContext ? { recoveryContext: requestRecoveryContext } : {}), ...(screenshot ? { screenshot } : {}) };
             const diagnostics = RelayRecovery.metrics(payload);
             console.log(`[ClickFlow step ${step}] Request diagnostics:`, diagnostics);
             await invoke('logRequest', [diagnostics, step]);
@@ -319,6 +319,7 @@
           contextChange = undefined;
           await invoke('logResponse', [raw, step]);
           if (body.snapshotId !== snapshot.snapshotId) throw new Error('Response does not match the current snapshot.');
+          if (geminiModel && body.geminiModel !== geminiModel) throw new Error('The server did not confirm the selected Gemini model. Reopen Settings to refresh the model list.');
           try {
             decision = RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason,
               ...(body.destination !== undefined ? { destination: body.destination } : {}), ...(body.blockKind !== undefined ? { blockKind: body.blockKind } : {}) });

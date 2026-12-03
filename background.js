@@ -141,6 +141,7 @@ const soundFeedback = globalThis.ClickFlowSoundEvents?.observe(cue => {
 });
 const providers = RelayProviders.create();
 let config = null;
+let configurationRequest;
 const initialize = (async () => {
   await ClickFlowStorage.ready;
   await chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -150,12 +151,18 @@ const initialize = (async () => {
   for (const [key, value] of saved['clickflow-bot-hosts'] || []) grants.set(key, value);
   for (const [key, value] of saved['clickflow-ui-modes'] || []) modes.set(key, value);
 })();
-async function configuration() {
-  await initialize;
-  const value = await providers.refresh();
-  if (value.error) throw new Error(value.error);
-  config = value;
-  return value;
+function configuration() {
+  if (!configurationRequest) {
+    configurationRequest = initialize.then(() => providers.refresh())
+      .catch(error => ({ error: error.message, providers: [] }))
+      .then(value => {
+        config = value;
+        publish(controller.state());
+        return config;
+      })
+      .finally(() => { configurationRequest = null; });
+  }
+  return configurationRequest;
 }
 function post(port, value) { try { port.postMessage(value); } catch { ports.delete(port); } }
 function publish(view) {
@@ -286,7 +293,6 @@ chrome.runtime.onConnect.addListener(port => {
         let info;
         if (panelSender(sender) && Number.isInteger(message.windowId)) {
           info = { kind: 'panel', windowId: message.windowId, visible: true };
-          await panelMode(info.windowId);
         } else {
           const grant = grants.get(sender?.tab?.id);
           if (sender?.id !== chrome.runtime.id || sender.url?.split(/[?#]/)[0] !== `${extensionOrigin}/launcher.html` || sender.frameId === 0 || !grant || grant.token !== message.token) throw new Error('This ClickFlow surface is not authorized.');
@@ -299,10 +305,9 @@ chrome.runtime.onConnect.addListener(port => {
         controller.reviewConnected();
         // Display the shared task immediately, independently of provider metadata.
         publish(controller.state());
+        if (info.kind === 'panel') await panelMode(info.windowId);
         post(port, { type: 'reply', id, value: { windowId: info.windowId, tabId: info.tabId } });
-        if (!config) configuration()
-          .catch(error => { config = { error: error.message, providers: [] }; })
-          .finally(() => publish(controller.state()));
+        if (!config || config.error) void configuration();
         return;
       }
       const info = ports.get(port);
@@ -356,7 +361,11 @@ chrome.runtime.onConnect.addListener(port => {
           const tabId = info.kind === 'bot' ? info.tabId : message.tabId;
           const target = await chrome.tabs.get(tabId);
           if (target.windowId !== info.windowId) throw new Error('Target belongs to another window.');
-          value = await controller.start({ task: message.task, requestId: message.requestId, tabId, provider: ClickFlowStorage.getItem('clickflow-provider') || 'openrouter' });
+          value = await controller.start({
+            task: message.task, requestId: message.requestId, tabId,
+            provider: ClickFlowStorage.getItem('clickflow-provider') || 'openrouter',
+            preferredGeminiModel: ClickFlowStorage.getItem('clickflow-gemini-model'),
+          });
           chrome.runtime.sendMessage({ type: 'clickflow:task-started' }).catch(() => {});
           break;
         }
@@ -376,7 +385,7 @@ chrome.runtime.onConnect.addListener(port => {
           value = await sounds?.play('attention', true); break;
         case 'refresh-config':
           if (!controller.busy) await configuration();
-          publish(controller.state()); value = true; break;
+          value = true; break;
         default: throw new Error('Unsupported ClickFlow UI message.');
       }
       post(port, { type: 'reply', id, value });
@@ -417,4 +426,6 @@ chrome.action.onClicked.addListener(tab => {
   });
 });
 chrome.commands.onCommand.addListener(command => { if (command === 'stop-task') { sounds?.stop(); controller.stop(); } });
-ClickFlowStorage.subscribe(keys => { if (!controller.busy && keys.includes('clickflow-provider')) { config = null; configuration().then(() => publish(controller.state())).catch(() => {}); } });
+ClickFlowStorage.subscribe(keys => {
+  if (!controller.busy && keys.includes('clickflow-provider')) void configuration();
+});

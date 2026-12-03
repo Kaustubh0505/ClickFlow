@@ -96,6 +96,26 @@ test('Opening the panel receives live progress before provider metadata without 
   } finally { release({ providers: [] }); }
 });
 
+test('Provider errors reach the connected panel and clear when a new surface reconnects', async () => {
+  const unavailable = { error: 'Worker temporarily unavailable', providers: [] };
+  const available = { error: '', providers: [{ id: 'gemini', configured: true }] };
+  let calls = 0;
+  const h = await setup({ configuration: async () => ++calls < 3 ? unavailable : available });
+  const panel = h.connect({ id, url: origin + '/index.html' });
+  await panel('subscribe', { windowId: 2 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(panel.messages.at(-1).config.error, unavailable.error);
+  assert.equal((await panel('refresh-config')).value, true);
+  assert.ok(panel.messages.some(message => message.type === 'state' && message.config?.error === unavailable.error));
+
+  const reopened = h.connect({ id, url: origin + '/index.html' });
+  await reopened('subscribe', { windowId: 2 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reopened.messages.at(-1).config.error, '');
+  assert.equal(panel.messages.at(-1).config.providers[0].configured, true);
+  assert.equal(calls, 3);
+});
+
 test('Last panel disconnect disables page visuals; reopening enables them',async()=>{
  const h=await setup();const panel=h.connect({id,url:origin+'/index.html'});await panel('subscribe',{windowId:2});
  assert.equal(h.surfaceUpdates.at(-1),true);await panel.disconnect();assert.equal(h.surfaceUpdates.at(-1),false);

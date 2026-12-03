@@ -455,7 +455,8 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
       if (requests.length === 4) { action = 'relay.click("e3");'; status = 'continue'; }
     }
     const decision = { status, action: status === 'continue' ? action : '', reason: status === 'blocked' ? 'Unavailable' : '' };
-    return { ok: true, json: async () => ({ snapshotId: sent.snapshotId, ...decision, rawResponse: JSON.stringify(decision) }) };
+    const geminiModel = scenario === 'model-mismatch' ? 'gemini-3.8-flash' : sent.geminiModel;
+    return { ok: true, json: async () => ({ snapshotId: sent.snapshotId, geminiModel, ...decision, rawResponse: JSON.stringify(decision) }) };
   } };
   if (['loading-timeout', 'empty', 'delayed', 'empty-cancel'].includes(scenario)) {
     let now = 0;
@@ -477,16 +478,25 @@ test('Expanded commands accept ten statements, reject unsupported actions and in
   assert.equal(parse('relay.scroll("down", 500);')[0].distance, 500);
   for (const script of ['relay.uploadFile("e1", "file1");', 'relay.press("CTRL+V");', 'relay.scroll("down", 99);', 'relay.fill("e1", 123);', 'relay.doubleClick("e1");relay.type("e2", "x");']) assert.throws(() => parse(script));
 });
-test('Chosen Gemini provider stays pinned across every step, recovery and same-tab navigation', async () => {
+test('Chosen Gemini provider and model stay pinned across every step, recovery and same-tab navigation', async () => {
   for (const scenario of [undefined, 'unknown-once', 'click-navigation', 'limit-with-recovery']) {
-    const context = await bridge(scenario), choice = { provider: 'gemini' };
+    const context = await bridge(scenario), choice = { provider: 'gemini', geminiModel: 'gemini-4-hydrogen' };
     const pending = context.run('search', state => context.progress.push(state), choice);
     choice.provider = 'openrouter';
+    choice.geminiModel = 'gemini-3.8-flash';
     await pending;
     assert.ok(context.requests.length > 1);
-    assert.ok(context.requests.every(item => item.provider === 'gemini'));
+    assert.ok(context.requests.every(item => item.provider === 'gemini' && item.geminiModel === 'gemini-4-hydrogen'));
     assert.equal(context.progress.at(-1).status, scenario === 'limit-with-recovery' ? 'Stopped' : 'Model reports complete', scenario);
   }
+});
+
+test('A response that does not confirm the requested Gemini model executes no action', async () => {
+  const h = await bridge('model-mismatch');
+  await h.run('search', state => h.progress.push(state), { provider: 'gemini', geminiModel: 'gemini-4-hydrogen' });
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.requests.length, 1);
+  assert.match(h.progress.at(-1).detail, /did not confirm the selected Gemini model/);
 });
 
 test('LLM action envelope accepts escaped commands and empty actions, rejecting ambiguous or executable payloads', () => {

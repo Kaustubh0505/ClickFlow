@@ -14,7 +14,8 @@ async function harness(prior = {}, options = {}) {
     chrome: { runtime: { getPlatformInfo: async () => ({}) }, tabs: { get: async id => ({ id, windowId: 3, url: 'https://example.test/' }), query: async () => [{ id: 1 }] } },
     RelayDestinations: { address: value => /^https:\/\/[^\s@]+$/.test(value) ? value : null } };
   vm.createContext(sandbox); vm.runInContext(source, sandbox);
-  const controller = sandbox.ClickFlowController.create({ engine, storage, reviewAvailable: options.reviewAvailable, publish: value => updates.push(value), configuration: async () => ({ providers: [{ id: 'openrouter', name: 'OpenRouter', configured: options.configured !== false }] }) });
+  const configuration = options.configuration || { providers: [{ id: 'openrouter', name: 'OpenRouter', configured: options.configured !== false }] };
+  const controller = sandbox.ClickFlowController.create({ engine, storage, reviewAvailable: options.reviewAvailable, publish: value => updates.push(value), configuration: async () => configuration });
   await controller.ready;
   return { controller, data, updates, intervals, calls, progress: value => progress(value), finish: () => finish(), options: () => runOptions };
 }
@@ -69,6 +70,19 @@ test('Missing credentials and changed active tabs reject a task before dispatch'
   await assert.rejects(h.controller.start(task), /Configure/); assert.equal(h.calls.length, 0);
   const ready = await harness();
   await assert.rejects(ready.controller.start({ ...task, tabId: 2 }), /authorized regular page/); assert.equal(ready.calls.length, 0);
+});
+test('Task setup records the selected Gemini model and passes it to the execution loop', async () => {
+  const model = 'gemini-4-hydrogen';
+  const configuration = {
+    providers: [{ id: 'gemini', name: 'Google Gemini (direct)', model: 'gemini-3.8-flash', configured: true }],
+    geminiModels: [{ id: 'gemini-3.8-flash' }, { id: model }],
+  };
+  const h = await harness({}, { configuration });
+  await h.controller.start({ ...task, provider: 'gemini', preferredGeminiModel: model });
+  assert.equal(h.options().geminiModel, model);
+  assert.equal(h.controller.state().task.geminiModel, model);
+  h.finish();
+  await tick();
 });
 test('Destination clarification waits locally, validates responses, and aborts without a model request', async () => {
   const h = await harness(), abort = new AbortController();
