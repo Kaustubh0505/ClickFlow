@@ -48,7 +48,7 @@ export function createRelayServer({ apiKey = process.env.OPENROUTER_API_KEY, mod
         // Chrome can omit Origin on extension GET requests. The panel uses a read-only
         // POST so the browser supplies Origin; both methods enforce the same exact ID.
         if (!['GET', 'POST'].includes(request.method)) { json(response, 405, { error: 'Use GET or POST.' }); return; }
-        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel })); return;
+        json(response, 200, providerConfiguration({ apiKey, model, geminiApiKey, geminiModel, includeGeminiModels: searchParams.get('version') === '3' })); return;
       }
       if (request.method !== 'POST') { json(response, 405, { error: 'Use POST.' }); return; }
       if (!request.headers['content-type']?.startsWith('application/json')) { json(response, 415, { error: 'Use application/json.' }); return; }

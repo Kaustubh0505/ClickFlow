@@ -75,11 +75,29 @@ export class APIError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 export const defaultModels = Object.freeze({ openrouter: 'nvidia/nemotron-3.5-super-vl:free', gemini: 'gemini-3.8-flash' });
-export function providerConfiguration({ apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini } = {}) {
+const geminiModels = [
+  { id: defaultModels.gemini, label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Fast' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite · Economy' },
+];
+const validGeminiId = model => typeof model === 'string' && /^[a-zA-Z0-9._-]{1,100}$/.test(model);
+export function validateModelSelection(body, configuredModel = defaultModels.gemini) {
+  if (body?.geminiModel === undefined) return;
+  if (body.provider !== 'gemini' || !validGeminiId(body.geminiModel) ||
+      (body.geminiModel !== configuredModel && !geminiModels.some(option => option.id === body.geminiModel))) {
+    throw new APIError(400, 'Choose a supported Gemini model in Settings.');
+  }
+}
+export function providerConfiguration({ apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, includeGeminiModels = false } = {}) {
   return { providers: [
     { id: 'openrouter', name: 'OpenRouter', model, configured: Boolean(apiKey?.trim()) },
     { id: 'gemini', name: 'Google Gemini (direct)', model: geminiModel, configured: Boolean(geminiApiKey?.trim()) },
-  ] };
+  ], ...(includeGeminiModels ? { geminiModels: [
+    ...geminiModels,
+    ...(validGeminiId(geminiModel) && !geminiModels.some(option => option.id === geminiModel)
+      ? [{ id: geminiModel, label: geminiModel }] : []),
+  ] } : {}) };
 }
 function validateTabContext(body) {
   if (body.navigationIntent !== undefined) {
@@ -159,11 +177,12 @@ function incompleteResponse(provider, finish) {
 
 export async function generateScript(body, { apiKey, model = defaultModels.openrouter, geminiApiKey, geminiModel = defaultModels.gemini, fetchImpl = fetch, timeoutMs = 120000, signal } = {}) {
   validateRequest(body);
+  validateModelSelection(body, geminiModel);
   const provider = body.provider ?? 'openrouter';
   const gemini = provider === 'gemini';
   const { name: providerName, key: selectedKey, model: selectedModel } = {
     openrouter: { name: 'OpenRouter', key: apiKey, model },
-    gemini: { name: 'Google Gemini', key: geminiApiKey, model: geminiModel },
+    gemini: { name: 'Google Gemini', key: geminiApiKey, model: body.geminiModel ?? geminiModel },
   }[provider];
   const envPrefix = provider.toUpperCase();
   const endpoint = {
@@ -256,7 +275,7 @@ export async function generateScript(body, { apiKey, model = defaultModels.openr
     try { globalThis.RelayScript.validateBrowserActions(parsed.commands, body); }
     catch (error) { throw Object.assign(new APIError(422, error.message), { code: error.code, script, action: parsed.action }); }
     if (parsed.status === 'needs_confirmation' && (body.confirmationSupported !== true || ['switchTab', 'openTab'].includes(parsed.commands[0].action))) throw Object.assign(new APIError(422, 'Confirmation is unavailable for this client or browser-tab command. Review the destination page action instead.'), { code: 'CONFIRMATION_UNAVAILABLE', script, action: parsed.action });
-    return { snapshotId: body.snapshotId, status: parsed.status, action: parsed.action, reason: parsed.reason, ...(parsed.destination ? { destination: parsed.destination } : {}), ...(parsed.blockKind ? { blockKind: parsed.blockKind } : {}), rawResponse: script };
+    return { snapshotId: body.snapshotId, status: parsed.status, action: parsed.action, reason: parsed.reason, ...(parsed.destination ? { destination: parsed.destination } : {}), ...(parsed.blockKind ? { blockKind: parsed.blockKind } : {}), ...(body.geminiModel !== undefined ? { geminiModel: selectedModel } : {}), rawResponse: script };
   } catch (error) {
     if (signal?.aborted) throw new APIError(499, 'ClickFlow request cancelled.');
     if (error instanceof APIError) throw error;

@@ -100,6 +100,8 @@ The server listens on loopback at **http://127.0.0.1:3000**. Restart it after ch
 1. In Chrome, open [the local search demo](http://127.0.0.1:3000/demo.html).
 2. Click ClickFlow’s toolbar icon to open the side panel and authorize the page.
 3. Open **Settings → Model provider** and choose OpenRouter or Google Gemini (direct).
+
+   When you select Gemini, choose **Gemini model** to switch between 3.8 Flash, 3.5 Flash-Lite, 4 Hydrogen and 3.1 Flash-Lite. Your choice is saved on this device and stays fixed for each task. All four choices share the Gemini API key in Settings.
 4. Enter: **Search for wireless headphones using the Search products field and Search button. Then click Say hello once.**
 5. Run the task and watch its progress.
 

@@ -1,5 +1,5 @@
 import { transcribeVoice } from './voice.mjs';
-import { APIError, generateScript, providerConfiguration } from '../llm.mjs';
+import { APIError, generateScript, providerConfiguration, validateModelSelection } from '../llm.mjs';
 
 async function readPayload(request) {
   const chunks = [];
@@ -45,7 +45,7 @@ export default {
     if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
     if (path === '/api/voice/transcribe') return transcribeVoice(request, env, json);
     const models = { model: env.OPENROUTER_MODEL, geminiModel: env.GEMINI_MODEL };
-    if (path.endsWith('/config')) return json(providerConfiguration({ ...models }));
+    if (path.endsWith('/config')) return json(providerConfiguration({ ...models, includeGeminiModels: searchParams.get('version') === '3' }));
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'Use application/json.' }, 415);
     const key = /^Bearer ([!-~]{1,2048})$/.exec(request.headers.get('Authorization') || '')?.[1];
     if (!key) return json({ error: 'Add your provider key in Settings.' }, 401);
@@ -58,6 +58,7 @@ export default {
       const body = await readPayload(request);
       const credential = { gemini: 'geminiApiKey', openrouter: 'apiKey' };
       if (!Object.hasOwn(credential, body?.provider)) throw new APIError(400, 'Select a provider.');
+      validateModelSelection(body, models.geminiModel);
       const options = { [credential[body.provider]]: key };
       // Send a first byte immediately for long model requests from Chrome workers.
       const bytes = new TextEncoder();

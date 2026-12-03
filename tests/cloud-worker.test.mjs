@@ -75,6 +75,36 @@ test('hosted configuration exposes supported providers to all clients', async ()
   }
 });
 
+test('hosted Gemini choices route to the selected Google model and reject unsupported IDs', async t => {
+  const options = { ...env, GEMINI_MODEL: 'gemini-3.8-flash' };
+  const configResponse = await worker.fetch(new Request('https://example.test/api/llm/config?version=3', { method: 'POST', headers }), options);
+  const { geminiModels } = await configResponse.json();
+  assert.deepEqual(geminiModels.map(item => item.id), ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
+  const routed = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    routed.push(new URL(url).pathname);
+    assert.equal(init.headers['x-goog-api-key'], 'sample-key');
+    const { contents, generationConfig } = JSON.parse(init.body);
+    assert.equal(contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
+    assert.equal(generationConfig.responseMimeType, 'application/json');
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"status":"done","action":"","reason":"Checked"}' }] } }] });
+  });
+  for (const { id: geminiModel } of geminiModels) {
+    const screenshot = 'data:image/jpeg;base64,/9j/2Q==';
+    const response = await worker.fetch(request({ ...task, provider: 'gemini', geminiModel, screenshot }), options);
+    assert.equal((await response.json()).geminiModel, geminiModel);
+    assert.equal(routed.at(-1), `/v1beta/models/${geminiModel}:generateContent`);
+  }
+  for (const invalid of [
+    { provider: 'gemini', geminiModel: '../other' },
+    { provider: 'gemini', geminiModel: 'gemini-unsupported' },
+    { provider: 'openrouter', geminiModel: geminiModels[0].id },
+  ]) {
+    assert.equal((await worker.fetch(request({ ...task, ...invalid }), options)).status, 400);
+  }
+  assert.equal(routed.length, geminiModels.length);
+});
+
 test('voice route validates audio, limits requests, and returns only transcript text', async t => {
   const speech = Buffer.alloc(48);
   speech.write('RIFF', 0); speech.writeUInt32LE(40, 4);

@@ -159,6 +159,27 @@ test('Provider preference defaults to OpenRouter, persists selection, and locks 
   busy = true; assert.throws(() => first.select('openrouter'), /locked/); assert.equal(first.selection().id, 'gemini');
   busy = false; assert.throws(() => first.select('unknown'), /Unknown/);
 });
+test('Gemini model preference survives reopening and follows the server catalog', async () => {
+  const values = new Map([['clickflow-provider', 'gemini']]);
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  let busy = false, modern = true;
+  const fetchImpl = async () => Response.json(providerConfiguration({ geminiApiKey: 'fixture', includeGeminiModels: modern }));
+  const first = await settings({ storage, fetchImpl, isBusy: () => busy });
+  await first.refresh();
+  assert.equal(first.selection().geminiModel, 'gemini-3.8-flash');
+  await first.selectGeminiModel('gemini-4-hydrogen');
+  const reopened = await settings({ storage, fetchImpl });
+  await reopened.refresh();
+  assert.equal(reopened.selection().geminiModel, 'gemini-4-hydrogen');
+  busy = true;
+  await assert.rejects(first.selectGeminiModel('gemini-3.5-flash-lite'), /locked/);
+  busy = false;
+  await assert.rejects(first.selectGeminiModel('unknown'), /available/);
+  modern = false;
+  await reopened.refresh();
+  assert.equal(reopened.selection().geminiModel, undefined);
+  assert.equal(reopened.selection().model, 'gemini-3.8-flash');
+});
 test('Missing keys/backend errors prevent readiness and refreshing Settings restores it without changing provider', async () => {
   let available = false;
   const manager = await settings({ fetchImpl: async () => ({ ok: true, json: async () => providerConfiguration({ geminiApiKey: available ? 'key' : '' }) }) });
