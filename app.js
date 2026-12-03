@@ -15,20 +15,28 @@ function renderProviderSettings() {
   const state = providerSettings.state(), selected = providerSettings.selection();
   $('#model-provider').value = state.selected;
   $('#model-provider').disabled = Boolean(extension?.busy);
+  const modelSelect = $('#gemini-model');
+  $('#gemini-model-setting').hidden = state.selected !== 'gemini' || !state.geminiModels.length;
+  modelSelect.disabled = Boolean(extension?.busy || state.loading || state.error || connectionTest);
+  if (modelSelect.options.length !== state.geminiModels.length ||
+      state.geminiModels.some((model, index) => modelSelect.options[index].value !== model.id || modelSelect.options[index].text !== model.label)) {
+    modelSelect.replaceChildren(...state.geminiModels.map(({ id, label }) => new Option(label, id)));
+  }
+  modelSelect.value = selected.geminiModel || '';
   $('#connection-check').hidden = !extension;
   $('#test-connection').disabled = Boolean(extension?.busy || connectionTest);
+  $('#retry-provider-config').hidden = !state.error;
+  $('#retry-provider-config').disabled = Boolean(extension?.busy || state.loading);
   const cloud = globalThis.ClickFlowCloud;
   $('#cloud-key-settings').hidden = !cloud;
-  $('#connect-provider').hidden = !cloud || selected.configured || Boolean(extension?.busy);
+  $('#connect-provider').hidden = !cloud || selected.configured || Boolean(extension?.busy || state.loading || state.error);
   $('label[for="cloud-key"]').textContent = selected.name + ' API key';
   for (const id of ['cloud-key', 'save-cloud-key', 'forget-cloud-key']) $('#' + id).disabled = Boolean(extension?.busy);
   const keyName = { gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' }[selected.id];
   $('#provider-status').textContent = state.preview ? `UI preview · ${selected.model}. Provider connections run in the installed extension.` : state.loading ? 'Checking provider settings…' : state.error || `${selected.model}. ${selected.configured ? 'Ready.' : cloud ? 'Enter your provider key in Settings.' : `Set ${keyName} in the server .env file, restart the server, then reopen Settings.`}`;
   if (extension) {
     $('.preview-badge').textContent = { gemini: 'Gemini', openrouter: 'OpenRouter' }[selected.id];
-    $('.footer-meta').replaceChildren(element('span', 'provider-model', `${selected.name} · ${selected.model}`));
-    $('.settings-info p').textContent = `The task, filtered DOM, history and requested viewport screenshots go to ${selected.name}. Images may contain visible field values. ${cloud ? 'Your key is sent via the ClickFlow Worker.' : 'API keys stay in the local server.'} One action runs per step, up to twenty commands. Provider quotas apply.`;
-    $('#tab-actions-status').textContent = `Tab titles and origins in this window will be sent to ${selected.name}.`;
+    $('#tab-actions-description').textContent = `Lets ClickFlow open and switch tabs. Tab titles and site origins from this window go to ${selected.name}. Chrome calls this permission “Read your browsing history.”`;
   }
   updateInput();
 }
@@ -230,7 +238,7 @@ function renderActivity() {
   if (!savedTasks.length) {
     const empty = element('div', 'empty-activity'); const emptyIcon = element('div', 'empty-icon'); emptyIcon.append(icon('clock'));
     const start = element('button', 'secondary-button', 'Start a task'); start.addEventListener('click', newTask);
-    empty.append(emptyIcon, element('h2', '', 'A fresh start.'), element('p', '', 'Save a task plan and you’ll find it here, ready to pick up again.'), start);
+    empty.append(emptyIcon, element('h2', '', 'No saved plans'), start);
     list.append(empty); return;
   }
   savedTasks.forEach((task) => {
@@ -329,6 +337,10 @@ const clearConnectionTest = () => {
   renderProviderSettings();
 };
 $('#settings-dialog').addEventListener('close', clearConnectionTest);
+$('#retry-provider-config').addEventListener('click', () => {
+  void providerSettings.refresh();
+  extension?.refreshConfig();
+});
 $('#test-connection').addEventListener('click', async () => {
   if (connectionTest || extension?.busy) return;
   const controller = new AbortController();
@@ -347,12 +359,12 @@ $('#test-connection').addEventListener('click', async () => {
   const reach = stage(backend + ' · checking');
   const auth = stage('Extension authorization · pending');
   const model = stage('Model response · pending');
-  const provider = providerSettings.selection().id;
+  const { id: provider, geminiModel } = providerSettings.selection();
   let current = reach;
   const timer = setTimeout(() => controller.abort(), 125000);
   try {
     const options = { method: 'POST', redirect: 'error', signal: controller.signal, cache: 'no-store' };
-    const config = await fetch(base + '/api/llm/config?version=2', options);
+    const config = await fetch(base + '/api/llm/config?version=3', options);
     reach.textContent = backend + ' reachable';
     current = auth;
     if (!config.ok) throw Error('Configuration request returned HTTP ' + config.status + '. Check the extension ID.');
@@ -361,18 +373,20 @@ $('#test-connection').addEventListener('click', async () => {
     auth.textContent = 'Extension authorized';
     current = model;
     if (!selected) throw Error('Invalid provider configuration.');
+    if (geminiModel && !metadata.geminiModels?.some(item => item.id === geminiModel)) throw Error('This Gemini model is unavailable. Reopen Settings to refresh the model list.');
     if (!(cloud ? await cloud.hasKey(provider) : selected.configured)) throw Error('Save a provider key first.');
     model.textContent = 'Model response · checking';
     const snapshotId = crypto.randomUUID();
     const reply = await fetch(base + '/api/llm/script', { ...options,
       headers: { 'Content-Type': 'application/json', ...(await cloud?.headers(provider)) },
-      body: JSON.stringify({ provider, snapshotId, task: 'Report done if the connection test page is ready.', snapshotText: 'page "Connection test"\n[e1] button "Ready"', history: [] })
+      body: JSON.stringify({ provider, geminiModel, snapshotId, task: 'Report done if the connection test page is ready.', snapshotText: 'page "Connection test"\n[e1] button "Ready"', history: [] })
     });
     const body = await reply.json();
     if (!reply.ok || body.error) throw Error(body.error || 'HTTP ' + reply.status);
     if (body.snapshotId !== snapshotId) throw Error('Unexpected test response.');
+    if (geminiModel && body.geminiModel !== geminiModel) throw Error('The server did not confirm the selected Gemini model.');
     RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason });
-    model.textContent = selected.model + ' responded';
+    model.textContent = (geminiModel || selected.model) + ' responded';
   } catch (error) {
     current.textContent = current.textContent.split(' · ')[0] + ' · ' + (controller.signal.aborted ? 'Test cancelled or timed out.' : error.message);
   } finally {
@@ -380,27 +394,56 @@ $('#test-connection').addEventListener('click', async () => {
     if (connectionTest === controller) { connectionTest = null; renderProviderSettings(); }
   }
 });
+let keyView = 0;
+function resetKeyView() {
+  const view = ++keyView;
+  $('#cloud-key').value = '';
+  $('#key-feedback').textContent = '';
+  $('#forget-cloud-key').hidden = true;
+  if (!globalThis.ClickFlowCloud || !$('#settings-dialog').open) return;
+  ClickFlowCloud.hasKey(providerSettings.selection().id).then(saved => {
+    if (view === keyView) $('#forget-cloud-key').hidden = !saved;
+  }).catch(error => { if (view === keyView) keyFeedback(error.message, true); });
+}
+function keyFeedback(message, error = false) {
+  const feedback = $('#key-feedback');
+  feedback.dataset.error = String(error);
+  feedback.textContent = message;
+}
 for (const action of ['save', 'forget']) {
   $('#' + action + '-cloud-key').addEventListener('click', async () => {
     if (!globalThis.ClickFlowCloud || extension?.busy) return;
     const input = $('#cloud-key');
     const key = action === 'save' ? input.value.trim() : '';
-    if (action === 'save' && !key) return notify('Enter your provider key.');
+    if (action === 'save' && !key) {
+      input.focus();
+      return keyFeedback('Enter your provider key.', true);
+    }
+    const view = ++keyView;
     try {
       await ClickFlowCloud.save(providerSettings.selection().id, key);
-      notify(key ? 'API key saved on this device.' : 'API key forgotten.');
-      input.value = '';
+      if (view === keyView) {
+        if (document.activeElement === $('#forget-cloud-key')) input.focus();
+        $('#forget-cloud-key').hidden = !key;
+        keyFeedback(key ? 'API key saved on this device.' : 'API key removed.');
+        input.value = '';
+      }
       await providerSettings.refresh();
       extension?.refreshConfig();
-    } catch (error) { notify(error.message); }
+    } catch (error) { if (view === keyView) keyFeedback(error.message, true); }
   });
 }
-$('#settings-dialog').addEventListener('close', () => { $('#cloud-key').value = ''; });
+$('#settings-dialog').addEventListener('close', event => {
+  if (!event.currentTarget.open) resetKeyView();
+});
 $('#model-provider').addEventListener('change', (event) => {
   const selected = event.target.value;
-  $('#cloud-key').value = '';
   clearConnectionTest();
-  try { providerSettings.select(selected); } catch (error) { notify(error.message); renderProviderSettings(); }
+  try { providerSettings.select(selected); resetKeyView(); } catch (error) { notify(error.message); renderProviderSettings(); }
+});
+$('#gemini-model').addEventListener('change', async event => {
+  try { await providerSettings.selectGeminiModel(event.target.value); }
+  catch (error) { keyFeedback(error.message, true); renderProviderSettings(); }
 });
 function openKeySettings() {
   if (!$('#settings-dialog').open) $('#settings-open').click();
@@ -411,7 +454,7 @@ $('#settings-open').addEventListener('click', () => {
   let websites = $('#saved-websites');
   if (!websites) { websites = document.createElement('section'); websites.id = 'saved-websites'; $('#settings-done').before(websites); }
   websites.replaceChildren(); globalThis.RelayDestinations?.settings(websites);
-  $('#settings-dialog').showModal(); providerSettings.refresh(); extension?.refreshConfig?.();
+  $('#settings-dialog').showModal(); resetKeyView(); providerSettings.refresh(); extension?.refreshConfig?.();
 });
 for (const selector of ['#settings-close', '#settings-done']) $(selector).addEventListener('click', () => $('#settings-dialog').close());
 $('#settings-dialog').addEventListener('click', (event) => {
@@ -424,40 +467,43 @@ updateInput(); updateCount();
 
 if (extension) {
   document.body.classList.add('extension-mode');
-  $('#tab-actions').hidden = false;
+  $('#website-access').hidden = false;
   async function refreshTabActions() {
     const enabled = await RelayTabs.enabled();
     $('#enable-tab-actions').textContent = enabled ? 'Disable tab actions' : 'Enable tab actions';
     $('#enable-tab-actions').setAttribute('aria-pressed', String(enabled));
+    $('#enable-tab-actions').disabled = Boolean(extension.busy);
   }
   $('#enable-tab-actions').addEventListener('click', async () => {
     if (extension.busy) return;
     const button = $('#enable-tab-actions');
+    const status = $('#tab-actions-status');
+    status.textContent = '';
     button.disabled = true;
     try {
       // Call request synchronously from this click, preserving Chrome's user gesture.
       if (button.getAttribute('aria-pressed') === 'true') RelayTabs.disable();
-      else if (!(await RelayTabs.enable())) notify('Permission denied. Single-tab mode remains available.');
+      else if (!(await RelayTabs.enable())) status.textContent = 'Tab permission denied.';
       await refreshTabActions();
-    } catch (error) { notify(error.message); }
-    finally { button.disabled = false; }
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = Boolean(extension.busy); }
   });
-  $('#automatic-access').hidden = false;
   async function refreshAutomaticAccess() {
     const enabled = await ClickFlowAutomaticAccess.enabled();
     $('#enable-automatic-access').textContent = enabled ? 'Disable automatic continuation' : 'Enable automatic continuation';
     $('#enable-automatic-access').setAttribute('aria-pressed', String(enabled));
     $('#enable-automatic-access').disabled = Boolean(extension.busy);
-    $('#automatic-access-status').textContent = enabled ? 'Enabled. The floating bot follows you across supported website tabs.' : 'Disabled. Click the ClickFlow toolbar icon on a new tab to open the bot.';
   }
   $('#enable-automatic-access').addEventListener('click', async () => {
     if (extension.busy) return;
     const button = $('#enable-automatic-access');
+    const status = $('#automatic-access-status');
+    status.textContent = '';
     button.disabled = true;
     try {
       if (button.getAttribute('aria-pressed') === 'true') await ClickFlowAutomaticAccess.disable();
-      else if (!(await ClickFlowAutomaticAccess.enable())) notify('Website access was denied. Toolbar access is still available.');
-    } catch (error) { notify(error.message); }
+      else if (!(await ClickFlowAutomaticAccess.enable())) status.textContent = 'Website permission denied. Use the toolbar to grant access to a tab.';
+    } catch (error) { status.textContent = error.message; }
     finally { await refreshAutomaticAccess(); }
   });
   chrome.permissions.onRemoved.addListener(refreshAutomaticAccess);
@@ -467,7 +513,7 @@ if (extension) {
   refreshAutomaticAccess();
   chrome.permissions.onRemoved.addListener(refreshTabActions);
   refreshTabActions();
-  $('.preview-mode').lastChild.textContent = 'Auto execute';
+  $('.preview-mode').hidden = true;
   $('#send-button').setAttribute('aria-label', 'Run task');
   $('#send-button').title = 'Run task';
   $('#plan-view').setAttribute('aria-live', 'polite');
@@ -477,12 +523,14 @@ if (extension) {
   const starts = document.querySelectorAll('.starter');
   const examples = [
     ['Search this page', 'Use the page’s search field', 'Search for wireless headphones.'],
-    ['Click a button', 'Choose a visible action by name', 'Click the Say hello button.'],
-    ['Fill a text field', 'Replace its text with your request', 'Type wireless headphones in the search field.'],
+    ['Click a button', 'Name the button to click', 'Click the Say hello button.'],
+    ['Fill a text field', 'Add text to a form field', 'Type wireless headphones in the search field.'],
   ];
   starts.forEach((button, index) => {
     const [title, description, prompt] = examples[index];
-    button.querySelector('strong').textContent = title; button.querySelector('small').textContent = description; button.dataset.prompt = prompt;
+    button.querySelector('strong').textContent = title;
+    button.querySelector('small').textContent = description;
+    button.dataset.prompt = prompt;
   });
   async function refreshTarget() {
     try {
@@ -525,7 +573,10 @@ if (extension?.subscribe) {
     $('#enter-to-send').checked = preferences.enterToSend;
     providerSettings.refresh();
   });
-  ClickFlowStorage.subscribe(keys => { if (!extension.busy && keys.includes('clickflow-provider')) providerSettings.refresh(); });
+  ClickFlowStorage.subscribe(keys => {
+    if (!extension.busy && keys.includes('clickflow-provider')) providerSettings.refresh();
+    if (keys.includes('clickflow-gemini-model')) renderProviderSettings();
+  });
 }
 
 $('#action-animations').checked = preferenceStorage.getItem('clickflow-action-animations') !== 'false';

@@ -63,40 +63,107 @@
 
     <div class="workspace" id="workspace" tabindex="-1">
       <section id="welcome-view" class="welcome-view">
-        <div class="intro">
-          <div class="intro-mark" aria-hidden="true"><svg viewBox="0 0 60 60"><path class="orbit" d="M12 37a23 23 0 0 1 32-26m5 12a23 23 0 0 1-31 26"/><path class="cursor" d="m21 15 25 18-14 2-5 13z"/><path class="spark" d="M46 5v9m-4.5-4.5h9"/></svg></div>
+        <div class="welcome-intro">
+          <svg class="welcome-mark" viewBox="0 0 60 60" aria-hidden="true">
+            <path class="welcome-orbit" d="M12 37a23 23 0 0 1 32-26m5 12a23 23 0 0 1-31 26"/>
+            <path class="welcome-pointer" d="m21 15 25 18-14 2-5 13z"/>
+            <path d="M46 5v9m-4.5-4.5h9"/>
+          </svg>
           <h1>Less busywork.<br>More breathing room.</h1>
-          <p>Your browser, with a helping hand.<br>What would you like to get done?</p>
+          <p>Type or speak a task for this page.</p>
         </div>
-        <div class="starters">
-          <div class="section-label"><span>A few ways to start</span><span class="small-spark">✧</span></div>
-          <button class="starter" data-prompt="Extract the key information from this page into a table."><span class="starter-icon violet"><svg><use href="#i-extract"/></svg></span><span class="starter-copy"><strong>Make sense of a page</strong><small>Pull out the details that matter</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
-          <button class="starter" data-prompt="Research and compare the best options for my next project."><span class="starter-icon blue"><svg><use href="#i-search"/></svg></span><span class="starter-copy"><strong>Find the right option</strong><small>Research, compare, and narrow it down</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
-          <button class="starter" data-prompt="Help me fill out a form using the information I provide."><span class="starter-icon peach"><svg><use href="#i-check"/></svg></span><span class="starter-copy"><strong>Skip the repetitive stuff</strong><small>Get a hand with forms and routine tasks</small></span><svg class="starter-arrow"><use href="#i-chevron"/></svg></button>
+        <div class="starters" role="group" aria-labelledby="starter-title">
+          <h2 id="starter-title">
+            <svg aria-hidden="true"><use href="#i-spark"/></svg>
+            Try a task
+          </h2>
+          <button class="starter" data-prompt="Extract the key information from this page into a table.">
+            <span class="starter-icon violet" aria-hidden="true"><svg><use href="#i-search"/></svg></span>
+            <span class="starter-copy"><strong>Make sense of a page</strong><small>Pull out the key details</small></span>
+            <svg class="starter-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="starter" data-prompt="Research and compare the best options for my next project.">
+            <span class="starter-icon blue" aria-hidden="true"><svg><use href="#i-cursor"/></svg></span>
+            <span class="starter-copy"><strong>Find the right option</strong><small>Compare options using your criteria</small></span>
+            <svg class="starter-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="starter" data-prompt="Help me fill out a form using the information I provide.">
+            <span class="starter-icon peach" aria-hidden="true"><svg><use href="#i-extract"/></svg></span>
+            <span class="starter-copy"><strong>Fill a form</strong><small>Use the details you provide</small></span>
+            <svg class="starter-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
         </div>
       </section>
       <section id="plan-view" class="plan-view" hidden aria-label="Task plan preview"></section>
-      <section id="activity-view" class="activity-view" hidden><div class="activity-heading"><div><h1>Your activity</h1><p>A home for your saved task plans.</p></div><button id="clear-activity" class="text-button" hidden>Clear</button></div><div id="activity-list"></div></section>
+      <section id="activity-view" class="activity-view" hidden><div class="activity-heading"><div><h1>Your activity</h1></div><button id="clear-activity" class="text-button" hidden>Clear</button></div><div id="activity-list"></div></section>
     </div>
 
     <footer class="composer-area">
-      <div id="tab-actions" class="tab-actions" hidden><button type="button" id="enable-tab-actions" class="text-button" aria-describedby="tab-actions-status" title="Chrome labels the optional tabs permission Read your browsing history">Enable tab actions</button><span id="tab-actions-status" role="status">Tab titles and origins in this window will be sent to OpenRouter.</span></div>
       <button type="button" class="secondary-button" id="connect-provider" hidden>Add API key</button>
       <form id="task-form" class="composer">
         <label class="sr-only" for="task-input">Describe your browser task</label>
         <textarea id="task-input" rows="2" maxlength="2000" placeholder="What can I take off your hands?" enterkeyhint="send"></textarea>
         <div class="composer-toolbar"><span class="preview-mode"><svg><use href="#i-shield"/></svg>Plan first</span><span id="voice-status" role="status" aria-live="polite"></span><span id="character-count" hidden></span><button type="button" class="icon-button voice-cancel" id="voice-cancel" aria-label="Cancel voice input" title="Cancel voice input" hidden><svg><use href="#i-close"/></svg></button><button type="button" class="icon-button voice-button" id="voice-button" aria-pressed="false" aria-label="Start voice input" title="Speak a task"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0m5 5v4m-4 0h8"/></svg></button><button type="submit" class="send-button" id="send-button" aria-label="Preview task plan" title="Preview task plan" disabled><svg><use href="#i-arrow"/></svg></button></div>
       </form>
-      <div class="footer-meta"><span class="status-dot"></span><span>UI preview only</span><span class="meta-dot">·</span><span>Make room for what matters</span></div>
     </footer>
     <div class="toast" id="toast" role="status" hidden></div>
   </main>
 
-  <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-header"><h2 id="settings-title">Panel settings</h2><button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div><p class="dialog-description">Make a little space for your workflow.</p><div class="provider-setting"><label for="model-provider">Model provider</label><select id="model-provider" aria-describedby="provider-status"><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini (direct)</option></select><div id="cloud-key-settings" hidden><label for="cloud-key">Provider API key</label><input type="password" id="cloud-key" placeholder="Paste your API key" autocomplete="off" spellcheck="false"><button type="button" id="save-cloud-key">Save on this device</button><button type="button" id="forget-cloud-key">Forget key</button><p>ClickFlow’s Cloudflare Worker receives your key and page context and forwards requests to your selected provider.</p></div><p id="provider-status" role="status"></p>
-<section id="connection-check" hidden>
-  <button type="button" class="secondary-button" id="test-connection">Test connection</button>
-  <small>Uses one small model request with sample data.</small>
-  <ul id="connection-results" aria-live="polite"></ul>
-</section></div><label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label><label class="setting-row" for="action-animations"><span><strong>Action animations</strong><small>Show ClickFlow’s glowing cursor</small></span><input id="action-animations" type="checkbox" checked></label><section class="sound-settings" aria-label="Sound settings"><label class="setting-row" for="sound-effects"><span><strong>Sound effects</strong><small>Quiet task feedback</small></span><input id="sound-effects" type="checkbox" checked></label><label for="sound-volume">Volume <output id="sound-volume-value" for="sound-volume">20%</output></label><input id="sound-volume" type="range" min="0" max="100" value="20"><button id="test-sound" class="secondary-button" type="button">Test sound</button><p id="sound-test-status" role="status"></p></section><div class="settings-info"><svg><use href="#i-cursor"/></svg><p><strong>You’re exploring the UI.</strong><br>Plans are previews. ClickFlow doesn’t read pages or perform browser actions yet.</p></div><section id="automatic-access" hidden><h3>Automatic continuation</h3><p>Allow ClickFlow to read and interact with websites opened during your tasks, including viewport screenshots. Chrome will ask for access to all websites.</p><button type="button" id="enable-automatic-access">Enable automatic continuation</button><p id="automatic-access-status" role="status"></p></section><button class="primary-button" id="settings-done">Done</button></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-header">
+      <h2 id="settings-title">Settings</h2>
+      <button class="icon-button" id="settings-close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="provider-setting">
+      <label for="model-provider">Model provider</label>
+      <select id="model-provider" aria-describedby="provider-status">
+        <option value="openrouter">OpenRouter</option>
+        <option value="gemini">Google Gemini (direct)</option>
+      </select>
+      <div id="gemini-model-setting" hidden>
+        <label for="gemini-model">Gemini model</label>
+        <select id="gemini-model" aria-describedby="provider-status"></select>
+      </div>
+      <div id="cloud-key-settings" hidden>
+        <label for="cloud-key">Provider API key</label>
+        <input type="password" id="cloud-key" placeholder="Paste your API key" autocomplete="off" spellcheck="false">
+        <div class="key-actions">
+          <button type="button" class="primary-button" id="save-cloud-key">Save on this device</button>
+          <button type="button" class="secondary-button" id="forget-cloud-key" hidden>Forget key</button>
+        </div>
+        <p id="key-feedback" role="status"></p>
+      </div>
+      <p id="provider-status" role="status"></p>
+      <button type="button" class="secondary-button" id="retry-provider-config" hidden>Retry connection</button>
+      <div id="connection-check" hidden>
+        <button type="button" class="secondary-button" id="test-connection">Test connection</button>
+        <small>Uses one model request with sample data.</small>
+        <ul id="connection-results" aria-live="polite"></ul>
+      </div>
+    </div>
+    <label class="setting-row" for="enter-to-send"><span><strong>Enter to send</strong><small>Use Shift + Enter for a new line</small></span><input id="enter-to-send" type="checkbox" checked></label>
+    <label class="setting-row" for="action-animations"><strong>Action animations</strong><input id="action-animations" type="checkbox" checked></label>
+    <section class="sound-settings" aria-label="Sound settings">
+      <label class="setting-row" for="sound-effects"><strong>Sound effects</strong><input id="sound-effects" type="checkbox" checked></label>
+      <label for="sound-volume">Volume <output id="sound-volume-value" for="sound-volume">20%</output></label>
+      <input id="sound-volume" type="range" min="0" max="100" value="20">
+      <button id="test-sound" class="secondary-button" type="button">Test sound</button>
+      <p id="sound-test-status" role="status"></p>
+    </section>
+    <section id="website-access" class="website-access" aria-labelledby="website-access-title" hidden>
+      <h3 id="website-access-title">Website access</h3>
+      <div class="permission-setting">
+        <button type="button" id="enable-tab-actions" class="secondary-button" aria-describedby="tab-actions-description" disabled>Enable tab actions</button>
+        <p id="tab-actions-description"></p>
+        <p id="tab-actions-status" role="status"></p>
+      </div>
+      <div class="permission-setting">
+        <button type="button" id="enable-automatic-access" class="secondary-button" aria-describedby="automatic-access-description" disabled>Enable automatic continuation</button>
+        <p id="automatic-access-description">Allow ClickFlow to interact with websites opened during tasks and capture viewport screenshots. Chrome will ask for access to all websites.</p>
+        <p id="automatic-access-status" role="status"></p>
+      </div>
+    </section>
+    <button type="button" class="primary-button" id="settings-done">Done</button>
+  </dialog>
 </body>
 </html>
