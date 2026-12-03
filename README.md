@@ -122,7 +122,7 @@ The background controller owns one running task. Reopening the panel restores it
 
 ClickFlow captures viewport-visible controls and useful form/popup context, rather than sending raw HTML. Snapshots default to **80 controls and 9,000 characters**. References such as `e1` map to local elements for that snapshot; every new observation gets fresh bindings.
 
-Each model response proposes one supported command. ClickFlow validates its syntax, references, capabilities, and applicable approval checks before dispatch. A task is bounded to **20 dispatched commands, 23 model calls, and two recovery attempts**.
+Each model response proposes one supported command. ClickFlow validates its syntax, references, capabilities, and applicable approval checks before dispatch. A task is bounded to **20 dispatched commands, 26 decision calls, and five replans**. For temporary provider errors, ClickFlow retries the same step after one second, then after two seconds if needed, up to five additional retries per run.
 
 An initial viewport screenshot supplements the DOM. Fresh screenshots are also used for visual recovery and tab transitions; ordinary successful same-tab continuations use text context. The cursor overlay is excluded from snapshots and provider screenshots.
 
