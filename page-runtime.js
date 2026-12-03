@@ -65,7 +65,7 @@
     const same = waiting ? freshId && fresh.getWaitIdentity(freshId) === run.snapshot.getWaitIdentity(command.id) : localIdentity ? freshIdentity === originalIdentity : comparable(freshIdentity) === comparable(originalIdentity);
     if (!freshIdentity || !same) throw failure('TARGET_CHANGED', `Target ${command.id} changed or is no longer visible.`);
     if (!waiting && (node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true')) throw new Error(`Target ${command.id} is disabled.`);
-    if (['type', 'fill', 'clear', 'selectText', 'appendText', 'setValue', 'choose', 'scrollIn'].includes(command.action)) {
+    if (['type', 'fill', 'clear', 'selectText', 'appendText', 'setValue', 'choose', 'scrollIn', 'uploadFile'].includes(command.action)) {
       const capabilities = RelayDOM.getCapabilities(node);
       if (capabilities.readonly) throw new Error(`Target ${command.id} is readonly.`);
       if (!capabilities.actions.includes(command.action)) throw failure('UNSUPPORTED_ACTION', `Target ${command.id} does not support ${command.action}. Use its advertised editing actions.`);
@@ -122,9 +122,12 @@
   }
   function actionRisk(run, command, node) {
     const label = targetLabel(run, node);
-    const detected = RelayScript.classifyAction(command, node, label);
-    const risk = detected || (run.confirmationRequested && !RelayScript.isPreparation(command, node, label)
-      ? { category: 'action', reason: 'Review the final action before continuing.' } : null);
+    if (run.workflow && node?.localName === 'input' && node.type === 'file' &&
+        ['click', 'doubleClick', 'press'].includes(command.action)) {
+      throw failure('UNSUPPORTED_ACTION', 'Use an attached file with the file selection command.');
+    }
+    const policy = RelayScript.approvalPolicy(command, node, { label, requested: run.confirmationRequested, reason: run.confirmationReason, workflow: run.workflow });
+    const risk = policy.decision === 'REQUIRE_APPROVAL' ? policy : null;
     if (risk && command.action === 'doubleClick') throw failure('CONFIRMATION_UNSUPPORTED', 'Consequential double-clicks are not supported. Use one activation.');
     return risk;
   }
@@ -286,26 +289,32 @@
     clearConfirmation(snapshotId);
     run.commands = commands;
     run.confirmationRequested = options.confirmationRequested === true;
+    run.workflow = options.workflow === true;
+    run.confirmationReason = typeof options.reason === 'string' ? options.reason.slice(0, 500) : '';
     run.enterChoice = undefined;
     const command = commands.length === 1 ? effectiveCommand(run, commands[0]) : null;
     if (command && command !== commands[0]) run.enterChoice = command.id;
     const risk = command ? actionRisk(run, command, commandNode(run, command)) : null;
     return { count: commands.length, confirmationRequired: Boolean(risk) };
   }
-  function validateNavigation(snapshotId, url) {
+  function validateNavigation(snapshotId, url, workflow = false) {
     const run = session(snapshotId);
     const link = run.navigationTargets.find((entry) => entry.url === url && run.snapshot.getElement(entry.elementRef)?.href === url);
     if (!link) throw failure('TAB_UNAVAILABLE', 'Captured link destination changed or disappeared.');
-    try { target(run, { id: link.elementRef, action: 'waitFor' }); }
+    let node;
+    try { node = target(run, { id: link.elementRef, action: 'waitFor' }); }
     catch { throw failure('TAB_UNAVAILABLE', 'Captured link is no longer an available control.'); }
+    if (workflow && RelayScript.approvalPolicy({ action: 'openTab', url }, node, { workflow }).decision === 'REQUIRE_APPROVAL') {
+      throw failure('TAB_UNAVAILABLE', 'This link may commit a change. Review its activation on the current page.');
+    }
     return { valid: true };
   }
-  function execute(snapshotId, index, approvalToken) {
-    if (globalThis.ClickFlowVisuals) return executeAnimated(snapshotId, index, approvalToken);
-    return executePlain(snapshotId, index, approvalToken);
+  function execute(snapshotId, index, approvalToken, attachment) {
+    if (globalThis.ClickFlowVisuals) return executeAnimated(snapshotId, index, approvalToken, attachment);
+    return executePlain(snapshotId, index, approvalToken, attachment);
   }
   let animating = false;
-  async function executeAnimated(snapshotId, index, approvalToken) {
+  async function executeAnimated(snapshotId, index, approvalToken, attachment) {
     if (animating) throw Object.assign(new Error('An action is already being prepared.'), { dispatched:false });
     animating = true;
     const visuals = globalThis.ClickFlowVisuals;
@@ -320,7 +329,7 @@
       if (node && (command.action !== current.action || command.id !== current.id || commandNode(run, current) !== node)) {
         throw failure('TARGET_CHANGED', 'The action target changed during animation.');
       }
-      const result = await executePlain(snapshotId, index, approvalToken);
+      const result = await executePlain(snapshotId, index, approvalToken, attachment);
       visuals.dispatched(node, command);
       return result;
     } catch (error) {
@@ -333,9 +342,9 @@
       throw error;
     } finally { animating = false; }
   }
-  function executePlain(snapshotId, index, approvalToken) {
+  function executePlain(snapshotId, index, approvalToken, attachment) {
     const before = retained?.next;
-    try { return executeCommand(snapshotId, index, approvalToken); }
+    try { return executeCommand(snapshotId, index, approvalToken, attachment); }
     catch (error) {
       if (approvalToken && retained?.next === before && !/^(CONFIRMATION_|INVALID_APPROVAL)/.test(error.code || '')) { clearConfirmation(snapshotId); error = confirmationTargetChanged(); }
       error.dispatched = retained?.next !== before; throw error;
@@ -461,13 +470,31 @@
         !run.navigationTargets.some(link => link.elementRef === id && link.url === expected)) return null;
     return { ...from, expected };
   }
-  function executeCommand(snapshotId, index, approvalToken) {
+  function executeCommand(snapshotId, index, approvalToken, attachment) {
     const run = session(snapshotId);
     if (!run.commands || index !== run.next) throw new Error('Invalid or repeated command sequence.');
     const command = effectiveCommand(run, run.commands[index]);
     const node = commandNode(run, command);
     if (command.action === 'scroll' && run.snapshot.scrollBoundary !== RelayDOM.capture().scrollBoundary) {
       throw failure('TARGET_CHANGED', 'The active scrolling area changed before dispatch.');
+    }
+    let selection;
+    if (command.action === 'uploadFile') {
+      if (!run.workflow || attachment?.id !== command.fileId || attachment.origin !== location.origin ||
+          typeof attachment.data !== 'string' || attachment.data.length > 5592408) {
+        throw failure('UNSUPPORTED_ACTION', 'This file is unavailable on the current website.');
+      }
+      if (node.files.length) throw failure('UNSUPPORTED_ACTION', 'The file input already contains a selection.');
+      const bytes = Uint8Array.from(atob(attachment.data), character => character.charCodeAt(0));
+      if (bytes.length !== attachment.size) throw failure('UNSUPPORTED_ACTION', 'File attachment data is incomplete.');
+      const file = new File([bytes], attachment.name, { type: attachment.type });
+      const accept = node.accept.toLowerCase().split(',').map(item => item.trim()).filter(Boolean);
+      if (accept.length && !accept.some(item => item.startsWith('.') ? file.name.toLowerCase().endsWith(item) :
+          item.endsWith('/*') ? file.type.toLowerCase().startsWith(item.slice(0, -1)) : file.type.toLowerCase() === item)) {
+        throw failure('UNSUPPORTED_ACTION', 'The attached file does not match the input’s accepted types.');
+      }
+      selection = new DataTransfer();
+      selection.items.add(file);
     }
     const risk = actionRisk(run, command, node);
     const approvedGuard = risk || approvalToken ? consumeApproval(run, command, node, approvalToken) : () => {};
@@ -506,6 +533,12 @@
       }
       node.dispatchEvent(new InputEvent('input', eventOptions));
       if (editor !== 'contenteditable') node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    } else if (command.action === 'uploadFile') {
+      approvedGuard();
+      node.files = selection.files;
+      run.edits.set(index, { node, expected: node.files[0], editor: 'file' });
+      node.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     } else if (command.action === 'choose') {
       if (!node.checked) node.click();
       run.edits.set(index, { node, expected: true, editor: 'radio' });
@@ -527,11 +560,14 @@
         } else node.select();
       }
     } else if (['check', 'uncheck'].includes(command.action)) {
-      if (node.checked !== (command.action === 'check')) node.click();
+      const checked = command.action === 'check';
+      if (node.checked !== checked) node.click();
+      if (run.workflow) run.edits.set(index, { node, expected: checked, editor: 'checkbox' });
     } else if (command.action === 'selectOption') {
       const matches = Array.from(node.options).filter((option) => !option.disabled && !option.closest('optgroup[disabled]') && (option.value === command.text || option.label === command.text));
       if (matches.length !== 1) throw new Error('Dropdown option is ambiguous.');
       node.value = matches[0].value;
+      if (run.workflow) run.edits.set(index, { node, expected: matches[0], editor: 'select' });
       node.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     } else if (command.action === 'hover') {
@@ -589,6 +625,9 @@
     const edit = run?.edits.get(index);
     if (!edit || run.snapshotId !== snapshotId || run.href !== location.href || document.visibilityState !== 'visible' || !edit.node.isConnected || edit.node.ownerDocument !== document) return { verified: false };
     const capabilities = RelayDOM.getCapabilities(edit.node);
+    if (edit.editor === 'file') return { verified: Boolean(edit.expected && edit.node.files.length === 1 && edit.node.files[0] === edit.expected) };
+    if (edit.editor === 'checkbox') return { verified: edit.node.checked === edit.expected };
+    if (edit.editor === 'select') return { verified: edit.node.selectedOptions[0] === edit.expected };
     if (edit.editor === 'radio') return { verified: !capabilities.disabled && !capabilities.readonly && edit.node.checked === true };
     if (!capabilities.canEdit || capabilities.editor !== edit.editor) return { verified: false };
     const actual = edit.editor === 'contenteditable' ? plainText(edit.node) : edit.node.value;

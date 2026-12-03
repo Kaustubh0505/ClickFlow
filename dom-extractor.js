@@ -114,6 +114,7 @@
     if (directions.length) actions.push('scrollIn');
     if (!disabled && typeof node.focus === 'function') actions.push('focus');
     if (canEdit && !numeric) actions.push('appendText');
+    if (node.localName === 'input' && node.type === 'file' && !disabled) actions.push('uploadFile');
     return Object.freeze({ editor, canEdit, disabled, readonly, directions, actions: Object.freeze(actions) });
   }
 

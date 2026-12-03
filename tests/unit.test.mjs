@@ -181,7 +181,7 @@ test('Post-edit verification runs locally and never replans a dispatched edit th
   assert.ok(success.injections.some((entry) => entry.args?.[0] === 'verifyEdit'));
   const unsupported = await bridge('unsupported-always');
   await unsupported.run('search', (state) => unsupported.progress.push(state));
-  assert.equal(unsupported.requests.length, 3); assert.equal(unsupported.executed.length, 0);
+  assert.equal(unsupported.requests.length, 6); assert.equal(unsupported.executed.length, 0);
   assert.match(unsupported.progress.at(-1).detail, /Recovery limit/);
 });
 test('Fresh dialog and occlusion observations upgrade a first DOM recovery before generation', async () => {
@@ -240,15 +240,15 @@ test('Recovery benchmark preserves decisions and reduces images for reference an
 test('Recovery limits and consumed commands never replay actions', async () => {
   const repeating = await bridge('unknown-always');
   await repeating.run('search', (state) => repeating.progress.push(state));
-  assert.equal(repeating.requests.length, 3); assert.equal(repeating.executed.length, 0);
+  assert.equal(repeating.requests.length, 6); assert.equal(repeating.executed.length, 0);
   assert.match(repeating.progress.at(-1).detail, /Recovery limit/);
   const consumed = await bridge('execute-consumed');
   await consumed.run('search', (state) => consumed.progress.push(state));
   assert.equal(consumed.requests.length, 1); assert.equal(consumed.progress.at(-1).completed[0].outcome, 'unconfirmed');
   const capped = await bridge('limit-with-recovery');
   await capped.run('search', (state) => capped.progress.push(state));
-  assert.equal(capped.requests.length, 23); assert.equal(capped.executed.length, 20);
-  assert.equal(capped.screenshots, 2);
+  assert.equal(capped.requests.length, 26); assert.equal(capped.executed.length, 20);
+  assert.equal(capped.screenshots, 5);
 });
 test('Visual recovery shares its budget across blocked, stale and no-progress failures', async () => {
   for (const scenario of ['blocked-once', 'mixed', 'repeat-once']) {
@@ -269,7 +269,7 @@ test('Visual recovery shares its budget across blocked, stale and no-progress fa
   }
   const blocked = await bridge('blocked');
   await blocked.run('search', (state) => blocked.progress.push(state));
-  assert.equal(blocked.requests.length, 3); assert.equal(blocked.screenshots, 3); assert.equal(blocked.executed.length, 0);
+  assert.equal(blocked.requests.length, 6); assert.equal(blocked.screenshots, 6); assert.equal(blocked.executed.length, 0);
   assert.equal(blocked.progress.at(-1).status, 'Blocked'); assert.match(blocked.progress.at(-1).detail, /Recovery limit/);
 });
 test('Visual recovery stops if capture changes, access fails, provider fails or user cancels', async () => {
@@ -368,7 +368,7 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
   if (scenario === 'loading-timeout') tab.status = 'loading';
   const event = () => ({ addListener() {}, removeListener() {} });
   const view = { url: tab.url, width: 1000, height: 800, x: 0, y: 0 };
-  const sandbox = { crypto, AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async (source) => source }, chrome: {
+  const sandbox = { crypto, URL, AbortController, setTimeout, clearTimeout, console, location: { protocol: 'chrome-extension:' }, RelayScreenshot: { resize: async (source) => source }, chrome: {
     runtime: { id: 'a'.repeat(32) }, tabs: { query: async () => [tab], captureVisibleTab: async () => {
       screenshots++;
       if (scenario === 'dom-recovery-no-image' && screenshots > 1) throw new Error('Recovery screenshot must not be captured');
@@ -420,6 +420,28 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
   }, fetch: async (_url, options) => {
     if (scenario === 'request-timeout') return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true }));
     const sent = JSON.parse(options.body); requests.push(sent);
+    if (scenario?.startsWith('live-workflow')) {
+      validateRequest(sent);
+      const stage = sent.history.length;
+      const needsAnswer = scenario === 'live-workflow-answer' && !sent.workflow.answers.length;
+      const onlyEdit = scenario !== 'live-workflow-unverified';
+      const initialPlan = [{ goal: 'Enter the query', success: 'The query persists' },
+        ...(!onlyEdit ? [{ goal: 'Search', success: 'Results appear' }] : [])];
+      const decision = {
+        snapshotId: sent.snapshotId,
+        status: needsAnswer ? 'blocked' : stage >= (onlyEdit ? 1 : 2) ? 'done' : 'continue',
+        action: needsAnswer ? '' : stage === 0 ? 'relay.fill("e1", "headphones");' : stage === 1 && !onlyEdit ? 'relay.click("e3");' : '',
+        reason: needsAnswer ? 'Which item should I search for?' : '',
+        ...(needsAnswer ? { blockKind: 'missing_information' } : {}),
+        workflow: {
+          verification: stage ? 'verified' : 'none',
+          ...(needsAnswer ? { choices: ['headphones', 'speakers'] } : {}),
+          advance: Boolean(stage && sent.workflow.checking),
+          ...(sent.workflow.initial ? { remaining: initialPlan } : {}),
+        },
+      };
+      return { ok: true, json: async () => decision };
+    }
     if (scenario === 'validate-new-wire' || scenario?.startsWith('format-')) validateRequest(sent);
     if (scenario === 'format-tab' && sent.recoveryContext) tab = { ...tab, id: 8 };
     if (scenario === 'format-always' || (scenario === 'format-once' && requests.length === 2) ||
@@ -431,10 +453,12 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
       return { ok: status === 200, status, json: async () => ({ error, ...(code ? { code } : {}), script: 'Rejected response marker' }) };
     }
     if (scenario === 'model-navigation' && requests.length === 1) documentId = 'document-2';
-    if ((scenario === 'backend-unknown' && requests.length === 1) || (scenario === 'limit-with-recovery' && requests.length <= 2)) return { ok: false, json: async () => ({ error: 'Unknown e99', code: 'UNKNOWN_REFERENCE', action: 'relay.click("e99");', script: '{}' }) };
+    if ((scenario === 'backend-unknown' && requests.length === 1) || (scenario === 'limit-with-recovery' && requests.length <= 5)) return { ok: false, json: async () => ({ error: 'Unknown e99', code: 'UNKNOWN_REFERENCE', action: 'relay.click("e99");', script: '{}' }) };
     if (scenario === 'switch') tab = { ...tab, id: 8 };
     if (scenario === 'cancel') api.stop();
-    if (scenario === 'temporary' && requests.length === 2) return { ok: true, json: async () => ({ code: 'PROVIDER_TEMPORARY', error: 'Provider temporarily unavailable.' }) };
+    if (scenario === 'temporary-always' || (['temporary', 'temporary-auto', 'temporary-cancel'].includes(scenario) && requests.length === 2)) {
+      return { ok: true, json: async () => ({ code: 'PROVIDER_TEMPORARY', error: 'Provider temporarily unavailable.' }) };
+    }
     if (scenario === 'provider-error') return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
     if (scenario === 'recovery-provider-error' && sent.recoveryContext) return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
     let action = sent.history.length === 0 ? 'relay.type("e1", "headphones");' : 'relay.click("e3");';
@@ -463,6 +487,7 @@ async function bridge(scenario, { imageBytes = 5, messageOnly = false } = {}) {
     sandbox.Date = class extends Date { static now() { now += 1000; return now; } };
     sandbox.setTimeout = (fn, ms) => setTimeout(() => { if (scenario === 'empty-cancel' && ms === 500) api.stop(); fn(); }, [100, 500].includes(ms) ? 0 : ms);
   }
+  if (scenario?.startsWith('temporary-')) sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 1000 || ms === 2000 ? 0 : ms);
   if (scenario === 'request-timeout') sandbox.setTimeout = (fn, ms) => setTimeout(fn, ms === 125000 ? 5 : ms);
   vm.createContext(sandbox);
   vm.runInContext(await readFile(new URL('../relay-script.js', import.meta.url), 'utf8'), sandbox);
@@ -528,20 +553,20 @@ test('Malformed decisions are corrected against fresh DOM while preserving dispa
     assert.ok(!JSON.stringify(repair).includes('Rejected response marker'));
     assert.ok(first.screenshot && !repair.screenshot);
     assert.ok(h.requests.every(item => item.provider === provider));
-    assert.ok(h.progress.some(state => state.status === 'Replanning' && /Attempt 1 of 2.+corrected response/.test(state.detail)));
+    assert.ok(h.progress.some(state => state.status === 'Replanning' && /Attempt 1 of 5.+corrected response/.test(state.detail)));
   }
 });
 
 test('Malformed decisions share the recovery ceiling and stop on cancellation or a tab change', async () => {
   const exhausted = await bridge('format-always');
   await exhausted.run('search', state => exhausted.progress.push(state));
-  assert.equal(exhausted.requests.length, 3);
+  assert.equal(exhausted.requests.length, 6);
   assert.equal(exhausted.executed.length, 0);
   assert.equal(exhausted.screenshots, 1);
   assert.match(exhausted.progress.at(-1).detail, /No action ran at this step/);
   const legacy = await bridge('format-always', { messageOnly: true });
   await legacy.run('search', state => legacy.progress.push(state), { provider: 'gemini' });
-  assert.equal(legacy.requests.length, 3);
+  assert.equal(legacy.requests.length, 6);
   assert.equal(legacy.executed.length, 0);
   assert.equal(legacy.screenshots, 1);
   assert.ok(legacy.requests.every(request => !request.recoveryContext));
@@ -564,4 +589,119 @@ test('Malformed decisions share the recovery ceiling and stop on cancellation or
   assert.equal(switched.requests.length, 2);
   assert.equal(switched.executed.length, 0);
   assert.match(switched.progress.at(-1).detail, /Target tab changed/);
+});
+
+test('Live workflow publishes a full plan before dispatch and advances only after observing a verified edit', async () => {
+  const fixture = await bridge('live-workflow-answer');
+  await fixture.run('Find the item', state => {
+    if (state.status === 'Plan ready') assert.equal(fixture.executed.length, 0);
+    fixture.progress.push(state);
+  }, { liveWorkflow: true, askInformation: async (request, choices) => {
+    assert.equal(choices.map(choice => choice.title).join(','), 'headphones,speakers');
+    assert.match(request.reason, /Which item/);
+    assert.equal(fixture.executed.length, 0);
+    return 'headphones';
+  } });
+  assert.equal(fixture.requests.length, 3);
+  assert.equal(fixture.requests[1].workflow.answers[0].answer, 'headphones');
+  assert.equal(fixture.executed.length, 1);
+  assert.equal(fixture.progress.at(-1).status, 'Model reports complete');
+  assert.equal(fixture.progress.at(-1).plan.done.length, 1);
+  assert.equal(fixture.progress.at(-1).completed[0].verification, 'verified');
+});
+
+test('An unchanged page cannot verify a click or advance the live workflow', async () => {
+  const fixture = await bridge('live-workflow-unverified');
+  await fixture.run('Search', state => fixture.progress.push(state), { liveWorkflow: true });
+  assert.equal(fixture.executed.length, 2);
+  assert.equal(fixture.progress.at(-1).status, 'Stopped');
+  assert.equal(fixture.progress.at(-1).plan.done.length, 1);
+  assert.equal(fixture.requests.at(-1).workflow.effectObserved, false);
+});
+
+test('Both providers require a valid initial workflow and receive attachment metadata without file contents', async () => {
+  for (const provider of ['gemini', 'openrouter']) {
+    const workflow = { version: 1, initial: true, checking: false, remaining: [], answers: [],
+      attachments: [{ id: 'f1', name: 'sample.txt', type: 'text/plain', size: 12 }] };
+    const decision = { status: 'continue', action: 'relay.uploadFile("e1", "f1");', reason: '',
+      workflow: { verification: 'none', advance: false,
+        remaining: [{ goal: 'Attach the file', success: 'The file appears in the draft' }] } };
+    const body = { ...request, provider, destinationSupported: true, snapshotText: 'page "Draft"\n[e1] fileinput "Attachment" actions=uploadFile', workflow };
+    const call = async (output, input = body) => generateScript(input, {
+      apiKey: 'test', geminiApiKey: 'test', fetchImpl: async (_url, init) => {
+        const payload = JSON.parse(init.body);
+        const context = JSON.parse(provider === 'gemini' ? payload.contents[0].parts[0].text : payload.messages[1].content);
+        assert.deepEqual(context.workflowContext.attachments, input.workflow.attachments);
+        assert.equal(context.executorCapabilities.supportedActions.includes('uploadFile'), Boolean(input.workflow.attachments.length));
+        return Response.json(provider === 'gemini'
+          ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(output) }] } }] }
+          : { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] });
+      },
+    });
+    assert.deepEqual((await call(decision)).workflow, decision.workflow);
+    const premature = { ...decision, workflow: { ...decision.workflow, verification: 'verified', advance: true } };
+    assert.deepEqual((await call(premature)).workflow, decision.workflow);
+    const dispatched = { ...body, history: [{ command: 'relay.click("e1");', outcome: 'dispatched', target: 'Attachment', url: 'https://example.test/' }],
+      workflow: { ...workflow, initial: false, checking: true, remaining: decision.workflow.remaining,
+        effectObserved: false, effect: { events: ['no_filtered_change'], details: [], lastAction: 'dispatched' } } };
+    const unverified = (await call(premature, dispatched)).workflow;
+    assert.equal(unverified.verification, 'unconfirmed');
+    assert.equal(unverified.advance, false);
+    await assert.rejects(call({ ...decision, workflow: { ...decision.workflow, remaining: [] } }), {
+      code: 'INVALID_DECISION', message: /initial workflow requires a nonempty remaining plan/,
+    });
+    await assert.rejects(call({ ...premature, action: 'relay.click(e1)' }), { code: 'INVALID_DECISION', message: /command syntax/ });
+    await assert.rejects(call({ ...decision, workflow: undefined }), { code: 'INVALID_DECISION' });
+    const block = { status: 'blocked', action: '', blockKind: 'missing_information', workflow: decision.workflow };
+    await assert.rejects(call({ ...block, reason: 'The current tab has no email service.' }), {
+      code: 'INVALID_DECISION', message: /needs_destination/,
+    });
+    assert.equal((await call({ ...block, reason: 'Which date should the email mention?' })).blockKind, 'missing_information');
+    const suggestion = { status: 'needs_destination', action: '', reason: 'Choose a website for email.',
+      destination: { name: 'Gmail', url: 'https://mail.google.com/' }, workflow: decision.workflow };
+    assert.deepEqual((await call(suggestion)).destination, suggestion.destination);
+    await assert.rejects(call(decision, { ...body, workflow: { ...workflow, attachments: [] } }), { code: 'UNSUPPORTED_ACTION' });
+  }
+});
+
+test('The live policy uses an associated effect or native submission to gate identical controls', () => {
+  const command = { action: 'click', id: 'e1' };
+  const control = (description, form = null) => ({
+    localName: 'button', type: form ? 'submit' : 'button', form,
+    getAttribute: name => name === 'aria-describedby' && description ? 'effect' : null,
+    getRootNode: () => ({ getElementById: () => ({ innerText: description }) }),
+  });
+  const policy = node => RelayScript.approvalPolicy(command, node, { label: 'Continue', workflow: true }).decision;
+  assert.equal(policy(control('Go to the next step')), 'AUTO_EXECUTE');
+  assert.equal(policy(control('This places the order')), 'REQUIRE_APPROVAL');
+  assert.equal(policy(control('', { method: 'post' })), 'REQUIRE_APPROVAL');
+  assert.equal(policy(control('', { method: 'get', querySelector: () => ({}) })), 'AUTO_EXECUTE');
+});
+
+test('Temporary provider errors automatically retry the same step with fresh context and no duplicate dispatch', async () => {
+  const h = await bridge('temporary-auto');
+  await h.run('search', state => h.progress.push(state));
+  assert.deepEqual(h.requests[1].history, h.requests[2].history);
+  assert.notEqual(h.requests[1].snapshotId, h.requests[2].snapshotId);
+  assert.equal(h.progress.find(state => state.retryId).step, 2);
+  assert.equal(h.progress.at(-1).step, 3);
+  assert.equal(h.progress.at(-1).status, 'Model reports complete');
+  assert.equal(h.executed.length, 2);
+  assert.equal(h.progress.at(-1).recoveryAttempts.length, 0);
+});
+
+test('An ongoing outage stops after two retries and cancellation interrupts the retry delay', async () => {
+  const h = await bridge('temporary-always');
+  await h.run('search', state => h.progress.push(state));
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.executed.length, 0);
+  assert.match(h.progress.at(-1).detail, /Automatic retry limit reached/);
+  const cancelled = await bridge('temporary-cancel');
+  await cancelled.run('search', state => {
+    cancelled.progress.push(state);
+    if (state.retryId) cancelled.stop();
+  });
+  assert.equal(cancelled.requests.length, 2);
+  assert.equal(cancelled.executed.length, 1);
+  assert.match(cancelled.progress.at(-1).detail, /Stopped by user/);
 });

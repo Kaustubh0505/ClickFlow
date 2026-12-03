@@ -39,6 +39,7 @@ test('Disabled preferences and visual initialization failures allow actions to p
 });
 
 const runtimeSource=await readFile(new URL('../page-runtime.js',import.meta.url),'utf8');
+const parserSource=await readFile(new URL('../relay-script.js',import.meta.url),'utf8');
 function runtimeHarness(action = 'click') {
  let release, clicks=0, current=true;
  const node={localName:'button',isConnected:true,getAttribute:()=>null,matches:selector=>selector==='button,a[href],input[type=submit]',dispatchEvent:()=>true,click(){clicks++;}};
@@ -46,10 +47,10 @@ function runtimeHarness(action = 'click') {
  const ctx={visualViewport:null,console:{log(){}},crypto:{randomUUID:()=> 'snapshot'},location:{href:'https://example.test/'},document:{visibilityState:'visible',activeElement:node},innerWidth:800,innerHeight:600,scrollX:0,scrollY:0,addEventListener(){},
  HTMLInputElement:class {},HTMLTextAreaElement:class {},KeyboardEvent:class {},
  ClickFlowPageUI:{owns:()=>false,activeElement:()=>node},
- RelayDOM:{capture:snapshot,getCapabilities:()=>({editor:null})},RelayScript:{parse:()=>[action==='press'?{action:'press',key:'ENTER'}:{id:'e1',action:'click'}],classifyAction:()=>null},
+ RelayDOM:{capture:snapshot,getCapabilities:()=>({editor:null})},
  ClickFlowVisuals:{before:()=>new Promise(resolve=>{release=resolve;}),hide(){},dispatched(){}}};
- vm.createContext(ctx);vm.runInContext(runtimeSource,ctx);
- ctx.RelayPage.capture();ctx.RelayPage.validate('snapshot','relay.click("e1");');
+ vm.createContext(ctx);vm.runInContext(parserSource,ctx);vm.runInContext(runtimeSource,ctx);
+ ctx.RelayPage.capture();ctx.RelayPage.validate('snapshot',action==='press'?'relay.press("ENTER");':'relay.click("e1");');
  return {api:ctx.RelayPage,release:()=>release(),detach:()=>{current=false;},get clicks(){return clicks;}};
 }
 test('Runtime revalidates a target after cursor movement and never dispatches to a detached target',async()=>{

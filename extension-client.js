@@ -7,7 +7,7 @@
     if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('Open a regular web page and click the ClickFlow toolbar icon on that tab.');
     return tab;
   }
-  async function run(task, onProgress, { provider = 'openrouter', geminiModel, tabId, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
+  async function run(task, onProgress, { provider = 'openrouter', geminiModel, tabId, liveWorkflow = false, attachments = [], askInformation, onCheckpoint = async () => {}, onTarget = async () => {}, onLog = () => {}, onReviewSurface = async () => {}, getUIRevision = () => 0 } = {}) {
     if (busy) throw new Error('A task is already running.');
     if (!['openrouter', 'gemini'].includes(provider)) throw new Error('Unknown model provider.');
     const providerName = ({ gemini: 'Google Gemini', openrouter: 'OpenRouter' })[provider];
@@ -15,7 +15,15 @@
     const completed = [], history = [], recoveryAttempts = [], seen = new Set(), controller = new AbortController();
     let script = '', pending = null, step = 1, tab, stopReason = '', lastState, recoveries = 0, recoveryContext, contextChange, browserTabs, pinnedWindowId, confirmation = null, clearReview = null, reviewSequence = 0, previousObservation = null, lastOutcome = 'none', uncertainAtRetry = false, destinationCaptureRetries = 0;
     const recoverable = new Set(RelayRecovery.codes);
+    const { maxReplans } = RelayRecovery;
+    const maxDecisions = 20 + maxReplans + 1;
+    const maxRetriesPerStep = 2, maxProviderRetries = 5;
+    let providerRetries = 0, consecutiveProviderRetries = 0;
     let linkCandidate, backEntry, legacyFormatRetry = false;
+    let plan = null, checkedActions = 0, actionBaseline, localVerification = null;
+    const answers = [], approvedActions = new Set(), uploads = new Set();
+    let attachmentOrigin, awaitingInformation = false;
+    const availableFiles = () => attachments.map(({ id, name, type, size }) => ({ id, name, type, size }));
     const cancel = (reason) => {
       stopReason = reason; controller.abort();
       if (tab?.id != null) chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.RelayPage?.cancelWait() }).catch(() => {});
@@ -26,10 +34,10 @@
     const focused = (id) => { if (id >= 0 && pinnedWindowId != null && id !== pinnedWindowId) cancel('Target window changed. Task stopped.'); };
     const detached = (id) => { if (id === tab?.id) cancel('Target tab moved to another window.'); };
     const permissionRemoved = (value) => { if (value.origins?.length) cancel('Website permission was revoked. Task stopped.'); if (pendingReview) cancel('Page permission changed while awaiting confirmation.'); if (browserTabs && value.permissions?.includes('tabs')) { RelayTabs.disable(); cancel('Tab permission was revoked.'); } };
-    const updated = (id, change) => { if (pendingReview && id === tab?.id && (change.status === 'loading' || change.url)) cancel('Page changed while awaiting confirmation. Start a new task to review again.'); };
+    const updated = (id, change) => { if ((pendingReview || awaitingInformation) && id === tab?.id && (change.status === 'loading' || change.url)) cancel('Page changed while awaiting confirmation. Start a new task to review again.'); };
     const closedPanel = () => cancel('Panel closed. Task stopped.');
     const send = (status, detail = '', running = true) => {
-      lastState = { retryId: pendingRetry?.id, status, detail, step, script, completed: [...completed], pending, confirmation, running, recoveryReason: recoveryContext?.message || '', recoveryAttempts: [...recoveryAttempts] };
+      lastState = { retryId: pendingRetry?.id, status, detail, step, script, ...(plan ? { plan } : {}), completed: [...completed], pending, confirmation, running, recoveryReason: recoveryContext?.message || '', recoveryAttempts: [...recoveryAttempts] };
       onProgress(lastState);
     };
     const currentRunTab = async () => {
@@ -149,6 +157,7 @@
       if (tabId != null && tab.id !== tabId) throw new Error('Target tab changed before the task started.');
       if (tab.incognito) throw new Error('Incognito tabs are not supported.');
       pinnedWindowId = tab.windowId;
+      if (liveWorkflow) attachmentOrigin = new URL(tab.url).origin;
       if (globalThis.RelayTabs && await RelayTabs.enabled()) browserTabs = RelayTabs.create({ tab, task, signal: controller.signal, onDestinationWait: () => send('Resolving destination', 'Supply or choose the website address if prompted.') });
       if (!browserTabs && globalThis.RelayDestinations?.intent(task)?.separate) {
         throw new Error('Enable Tab actions in the side panel or open the requested website manually.');
@@ -157,7 +166,7 @@
       chrome.tabs.onUpdated?.addListener(updated);
       chrome.tabs.onDetached?.addListener(detached); chrome.windows?.onFocusChanged?.addListener(focused);
       chrome.permissions?.onRemoved?.addListener(permissionRemoved); globalThis.addEventListener?.('pagehide', closedPanel);
-      for (step = 1; step <= 23; step++) {
+      for (step = 1; step <= maxDecisions; step++) {
         script = ''; pending = null;
         send('Reading page');
         await inject();
@@ -215,25 +224,38 @@
         }
         if (backEntry && (tab.id !== backEntry.tabId || documentId !== backEntry.documentId || snapshot.url !== backEntry.from.url)) backEntry = undefined;
         const canBack = Boolean(backEntry);
-        const localScript = step === 1 && !history.length ? browserTabs?.resolvedCommand() : '';
-        let decision;
+        const localScript = !history.length && (!liveWorkflow ? step === 1 : browserTabs?.navigationIntent?.()?.only) ? browserTabs?.resolvedCommand() : '';
+        let decision, lastEffect, currentObservation, clarificationChoices;
         if (localScript) {
+          if (liveWorkflow && !plan) {
+            plan = { done: [], remaining: [{ goal: 'Open the requested website', success: 'The requested destination is active.' }] };
+            send('Plan ready');
+          }
           decision = RelayScript.parseDecision({ status: 'continue', action: localScript, reason: '' });
         } else {
           console.log(`[ClickFlow step ${step}] Filtered DOM snapshot:\n${snapshot.snapshotText}`);
           console.log(`[ClickFlow step ${step}] DOM diagnostics:`, snapshot.stats);
           onLog({ step, type: 'Filtered DOM snapshot', value: snapshot.snapshotText });
           onLog({ step, type: 'DOM diagnostics', value: snapshot.stats });
-          const currentObservation = RelayRecovery.observe(snapshot, JSON.stringify([tab.id, documentId]));
+          currentObservation = RelayRecovery.observe(snapshot, JSON.stringify([tab.id, documentId]));
           const observation = RelayRecovery.compare(previousObservation, currentObservation, lastOutcome);
+          const checking = history.length > checkedActions;
+          const effect = checking ? RelayRecovery.compare(actionBaseline, currentObservation, lastOutcome) : null;
+          lastEffect = localVerification ?? Boolean(effect && effect.events.some(event =>
+            !['initial_observation', 'no_filtered_change', 'occlusion_increased'].includes(event)));
+          const workflow = liveWorkflow ? {
+            version: 1, initial: !plan, checking, remaining: plan?.remaining || [], answers,
+            attachments: new URL(snapshot.url || tab.url).origin === attachmentOrigin ? availableFiles() : [],
+            ...(checking ? { effectObserved: lastEffect, ...(effect ? { effect } : {}) } : {}),
+          } : undefined;
           if (recoveryContext) {
             recoveryContext.inputMode = RelayRecovery.mode(recoveryContext, observation, Boolean(contextChange));
             Object.assign(recoveryAttempts.at(-1), { inputMode: recoveryContext.inputMode });
-            if (recoveryContext.inputMode === 'dom' && recoveryContext.code !== 'INVALID_DECISION') send(`Refreshing DOM — attempt ${recoveries} of 2`, recoveryContext.message);
+            if (recoveryContext.inputMode === 'dom' && recoveryContext.code !== 'INVALID_DECISION') send(`Refreshing DOM — attempt ${recoveries} of ${maxReplans}`, recoveryContext.message);
           }
           let screenshot;
           if (!previousObservation || recoveryContext?.inputMode === 'visual' || contextChange) {
-            send(recoveryContext ? `Capturing recovery screenshot — attempt ${recoveries} of 2` : contextChange ? 'Capturing destination screenshot' : 'Capturing screenshot', recoveryContext?.message || '');
+            send(recoveryContext ? `Capturing recovery screenshot — attempt ${recoveries} of ${maxReplans}` : contextChange ? 'Capturing destination screenshot' : 'Capturing screenshot', recoveryContext?.message || '');
             try {
               await invoke('setUIHidden', [true]);
               const before = await invoke('viewState', [snapshot.snapshotId, true]);
@@ -270,7 +292,7 @@
           try {
             // Message-only servers may not recognize INVALID_DECISION in request context.
             const requestRecoveryContext = legacyFormatRetry ? undefined : recoveryContext;
-            const payload = { provider, geminiModel, confirmationSupported: true, destinationSupported: Boolean(globalThis.RelayDestinations), ...(typeof snapshot.blockingOverlay === 'boolean' ? { pageRecovery: { back: canBack, overlay: snapshot.blockingOverlay } } : {}), task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, observation, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(requestRecoveryContext ? { recoveryContext: requestRecoveryContext } : {}), ...(screenshot ? { screenshot } : {}) };
+            const payload = { provider, geminiModel, ...(workflow ? { workflow } : {}), confirmationSupported: true, destinationSupported: Boolean(globalThis.RelayDestinations), ...(typeof snapshot.blockingOverlay === 'boolean' ? { pageRecovery: { back: canBack, overlay: snapshot.blockingOverlay } } : {}), task, snapshotId: snapshot.snapshotId, snapshotText: snapshot.snapshotText, observation, history, ...tabContext, ...(contextChange ? { contextChange } : {}), ...(requestRecoveryContext ? { recoveryContext: requestRecoveryContext } : {}), ...(screenshot ? { screenshot } : {}) };
             const diagnostics = RelayRecovery.metrics(payload);
             console.log(`[ClickFlow step ${step}] Request diagnostics:`, diagnostics);
             await invoke('logRequest', [diagnostics, step]);
@@ -278,7 +300,11 @@
             previousObservation = currentObservation;
             response = await fetch((globalThis.ClickFlowCloud?.base || 'http://127.0.0.1:3000') + '/api/llm/script', { method: 'POST', redirect: 'error', headers: { ...(await globalThis.ClickFlowCloud?.headers(provider)), 'Content-Type': 'application/json', Accept: 'application/vnd.clickflow.worker+json' },
               body: JSON.stringify(payload), signal: requestController.signal });
-            body = await response.json();
+            try { body = await response.json(); }
+            catch (error) {
+              if (requestController.signal.aborted || ![502, 503, 504].includes(response.status)) throw error;
+              body = { error: 'ClickFlow’s server is temporarily unavailable.', code: 'PROVIDER_TEMPORARY' };
+            }
           } catch (error) {
             if (controller.signal.aborted) throw new Error(stopReason);
             if (error.code === 'DOCUMENT_CHANGED') throw error;
@@ -296,54 +322,106 @@
             const code = legacyInvalidDecision ? 'INVALID_DECISION' : body.code;
             script = code !== 'INVALID_DECISION' && typeof body.action === 'string' ? body.action : '';
             const temporary = body.code === 'PROVIDER_TEMPORARY' || /^(Google Gemini|OpenRouter) returned HTTP 50[234]\./.test(body.error || '');
-            if (temporary && step < 23) {
-              // Wait inside this run so the next iteration retains budgets, history and replay guards.
+            if (temporary) {
+              if (consecutiveProviderRetries >= maxRetriesPerStep || providerRetries >= maxProviderRetries) {
+                throw new Error(`${message || providerName + ' is temporarily unavailable.'} Automatic retry limit reached. No action ran at this step.`);
+              }
+              consecutiveProviderRetries++;
+              providerRetries++;
+              const delaySeconds = 2 ** (consecutiveProviderRetries - 1);
+              // Retry only the decision. Keep the run, completed commands and replay guards.
               await new Promise((resolve, reject) => {
                 const finish = error => {
+                  clearTimeout(timer);
                   controller.signal.removeEventListener('abort', abort);
                   pendingRetry = null;
                   error ? reject(error) : resolve();
                 };
-                const abort = () => finish(new Error(stopReason));
+                const abort = () => finish(new Error(stopReason || 'Stopped by user.'));
+                const timer = setTimeout(() => finish(), delaySeconds * 1000);
                 pendingRetry = { id: crypto.randomUUID(), resume: () => finish() };
                 controller.signal.addEventListener('abort', abort, { once: true });
                 if (controller.signal.aborted) return abort();
-                send('Provider unavailable', `${providerName} is temporarily unavailable. ${completed.length} prior action(s) recorded. Retry when ready.`);
+                send('Provider unavailable', `${message || providerName + ' is temporarily unavailable.'} Retrying in ${delaySeconds}s (${consecutiveProviderRetries} of ${maxRetriesPerStep}).`);
               });
-              uncertainAtRetry = history.some(entry => entry.outcome === 'unconfirmed');
+              uncertainAtRetry ||= history.some(entry => entry.outcome === 'unconfirmed');
               if (!history.length && !recoveryContext) previousObservation = null;
+              step--;
               continue;
             }
+            consecutiveProviderRetries = 0;
             throw Object.assign(new Error(message || `${providerName} request failed.`), { code, legacyInvalidDecision });
           }
+          consecutiveProviderRetries = 0;
           contextChange = undefined;
           await invoke('logResponse', [raw, step]);
+          if (liveWorkflow && body.workflow === undefined) throw new Error('The ClickFlow backend needs a workflow update before it can run this task.');
           if (body.snapshotId !== snapshot.snapshotId) throw new Error('Response does not match the current snapshot.');
           if (geminiModel && body.geminiModel !== geminiModel) throw new Error('The server did not confirm the selected Gemini model. Reopen Settings to refresh the model list.');
           try {
             decision = RelayScript.parseDecision({ status: body.status, action: body.action, reason: body.reason,
               ...(body.destination !== undefined ? { destination: body.destination } : {}), ...(body.blockKind !== undefined ? { blockKind: body.blockKind } : {}) });
+            if (liveWorkflow) {
+              RelayScript.validateClarification(decision);
+              const canVerify = checking && lastEffect && history.at(-1).outcome !== 'unconfirmed';
+              const update = RelayScript.parseWorkflow(body.workflow, !plan && decision.status !== 'done', checking, plan?.remaining.length || 0, canVerify);
+              clarificationChoices = update.choices?.map(title => ({ title: title.trim() }));
+              const next = plan || { done: [], remaining: [] };
+              const verified = update.verification === 'verified';
+              const remaining = update.remaining ?? next.remaining.slice(update.advance ? 1 : 0);
+              if (decision.status === 'done' && (remaining.length || (checking && !verified) || (!checking && completed.at(-1)?.verification === 'unconfirmed'))) {
+                throw new Error('Use done only when the plan is complete and the last effect is verified. Otherwise propose a different supported action or return blocked.');
+              }
+              if (decision.status !== 'done' && !remaining.length) throw new Error('The unfinished plan must include the remaining work.');
+              if (checking) {
+                completed.at(-1).verification = verified ? 'verified' : 'unconfirmed';
+                checkedActions = history.length;
+              }
+              plan = { done: update.advance ? [...next.done, next.remaining[0]] : next.done, remaining };
+              if (workflow.initial || update.advance || update.remaining) send(workflow.initial ? 'Plan ready' : 'Plan updated');
+            }
           } catch (error) {
             throw Object.assign(error, { code: 'INVALID_DECISION' });
           }
         }
         script = decision.action;
         if (decision.status === 'done') { send('Model reports complete', decision.reason); return; }
-        if (decision.status === 'blocked' && decision.blockKind === 'missing_information') { send('Blocked', decision.reason); return; }
+        if (decision.status === 'blocked' && decision.blockKind === 'missing_information') {
+          const policy = RelayScript.approvalPolicy(null, null, { missing: true });
+          if (!liveWorkflow || !askInformation || !clarificationChoices?.length || policy.decision !== 'ASK_USER') { send('Blocked', decision.reason); return; }
+          if (step === maxDecisions || answers.some(item => item.question === decision.reason)) { send('Blocked', decision.reason); return; }
+          send('Awaiting your answer', decision.reason);
+          await onReviewSurface(controller.signal, { tabId: tab.id, documentId });
+          awaitingInformation = true;
+          try {
+            const answer = await askInformation({ information: true, reason: decision.reason }, clarificationChoices, controller.signal);
+            await ensureActive();
+            answers.push({ question: decision.reason, answer });
+          } finally { awaitingInformation = false; }
+          recoveryContext = undefined;
+          continue;
+        }
         if (decision.status === 'blocked') throw Object.assign(new Error(decision.reason), { code: 'MODEL_BLOCKED' });
         if (uncertainAtRetry) {
           send('Review needed', 'An earlier action has an unconfirmed outcome. Check the website before starting a task for the remaining work.');
           return;
         }
+        if (liveWorkflow && !localScript && step === maxDecisions) throw new Error('Reached the model-call limit. ClickFlow needs a fresh observation after dispatch.');
         if (history.length >= 20) throw new Error('Reached the limit of 20 dispatched commands.');
         if (decision.destination) {
-          if (!browserTabs) throw new Error('This task needs another website. Enable Tab actions in the side panel or open the destination manually.');
+          if (!browserTabs) {
+            const destinationName = decision.destination.name;
+            send('Tab actions required', `This task needs ${destinationName}. Enable Tab actions in Settings, then start the task again.`);
+            return;
+          }
           const selected = await browserTabs.requestDestination(decision.destination, decision.reason, snapshot.navigationTargets || []);
           tabContext = selected.context;
           script = selected.script;
           decision = RelayScript.parseDecision({ status: 'continue', action: script, reason: '' });
         }
         const command = decision.commands[0];
+        actionBaseline = currentObservation;
+        localVerification = null;
         RelayScript.validateReferences(decision.commands, snapshot.snapshotText);
         RelayScript.validateBrowserActions(decision.commands, tabContext);
         if (RelayScript.recoveryActions.includes(command.action) && (typeof snapshot.blockingOverlay !== 'boolean' ||
@@ -391,7 +469,7 @@
           continue;
         }
         if (['switchTab', 'openTab'].includes(command.action)) {
-          if (decision.status === 'needs_confirmation' || RelayScript.classifyAction(command, null)) throw new Error('Confirmation cannot authorize a consequential tab-navigation URL. Review and activate the action on its destination page.');
+          if (decision.status === 'needs_confirmation' || RelayScript.approvalPolicy(command, null, { workflow: liveWorkflow }).decision === 'REQUIRE_APPROVAL') throw new Error('Confirmation cannot authorize a consequential tab-navigation URL. Review and activate the action on its destination page.');
           await invoke('viewState', [snapshot.snapshotId]);
           const browserKey = JSON.stringify([browserTabs.identity(command), snapshot.snapshotText.replace(/^\[e\d+\] /gm, '')]);
           if (seen.has(browserKey)) throw Object.assign(new Error('Repeated tab action on the same unchanged page.'), { code: 'NO_PROGRESS' });
@@ -400,7 +478,7 @@
           send(command.action === 'switchTab' ? 'Switching tab' : 'Opening tab');
           try {
             await onCheckpoint({ ...lastState, pending: command });
-            const result = await browserTabs.execute(command, (url) => invoke('validateNavigation', [snapshot.snapshotId, url]));
+            const result = await browserTabs.execute(command, (url) => invoke('validateNavigation', liveWorkflow ? [snapshot.snapshotId, url, true] : [snapshot.snapshotId, url]));
             tab = result.tab;
             entry.target = (tab.title || new URL(tab.url).hostname).slice(0, 500);
             entry.url = tab.url;
@@ -418,7 +496,10 @@
           send('Loading destination page');
           try { await inject(); }
           catch (error) { error.dispatched = true; throw error; }
+          localVerification = true;
           if (browserTabs.navigationIntent?.()?.only) {
+            if (plan) plan = { done: [...plan.done, ...plan.remaining], remaining: [] };
+            if (liveWorkflow) completed.at(-1).verification = 'verified';
             send('Destination opened', `Activated ${tab.title || tab.url}.`);
             return;
           }
@@ -430,14 +511,24 @@
         const normalizedPage = snapshot.snapshotText.replace(/^\[e\d+\] /gm, '');
         const key = JSON.stringify([snapshot.url, normalizedPage, { ...command, id: undefined, ...(RelayScript.recoveryActions.includes(command.action) ? { timeout: undefined, maxScrolls: undefined } : {}) }, label]);
         if (seen.has(key)) throw Object.assign(new Error('Repeated action on the same target and unchanged page.'), { code: 'NO_PROGRESS' });
-        const validation = await invoke('validate', [snapshot.snapshotId, script, { confirmationRequested: decision.status === 'needs_confirmation' }]);
+        const attachment = command.action === 'uploadFile' ? attachments.find(file => file.id === command.fileId) : undefined;
+        if (command.action === 'uploadFile' && (!liveWorkflow || !attachment ||
+            new URL(snapshot.url || tab.url).origin !== attachmentOrigin || uploads.has(command.fileId))) {
+          throw Object.assign(new Error('This file is unavailable for upload on this website.'), { code: 'UNSUPPORTED_ACTION' });
+        }
+        const validationOptions = { confirmationRequested: decision.status === 'needs_confirmation', workflow: liveWorkflow, reason: decision.reason };
+        const validation = await invoke('validate', [snapshot.snapshotId, script, validationOptions]);
+        const effectKey = liveWorkflow ? JSON.stringify([new URL(snapshot.url || tab.url).origin,
+          command.action === 'press' ? 'activate' : ['click', 'doubleClick'].includes(command.action) ? 'activate' : command.action,
+          /^\w+ ("(?:[^"\\]|\\.)*")/.exec(label || '')?.[1] || label]) : null;
+        if (liveWorkflow && approvedActions.has(effectKey)) throw new Error('This consequential action already ran. Review its result on the website.');
         let approvalToken;
         if (validation.confirmationRequired) {
           send('Awaiting review', 'Review the proposed action in ClickFlow.');
           await onReviewSurface(controller.signal, { tabId: tab.id, documentId });
           await ensureActive();
           await invoke('settle', []);
-          await invoke('validate', [snapshot.snapshotId, script, { confirmationRequested: decision.status === 'needs_confirmation' }]);
+          await invoke('validate', [snapshot.snapshotId, script, validationOptions]);
           const prepared = await invoke('prepareConfirmation', [snapshot.snapshotId]);
           if (typeof prepared?.token !== 'string' || !prepared.token) throw new Error('Unable to prepare a private confirmation checkpoint.');
           approvalToken = prepared.token;
@@ -456,10 +547,12 @@
           });
           await ensureActive();
         }
+        if (liveWorkflow && approvalToken) approvedActions.add(effectKey);
         pending = command; send('Running', RelayScript.progressLabel(command, label));
         await onCheckpoint(lastState);
         const entry = { command: script, target: (label || 'unknown target').slice(0, 500), outcome: 'dispatched', url: snapshot.url || tab.url };
-        const editing = ['type', 'fill', 'clear', 'appendText', 'setValue', 'choose'].includes(command.action);
+        const textEdit = ['type', 'fill', 'clear', 'appendText', 'setValue', 'choose'].includes(command.action);
+        const editing = textEdit || (liveWorkflow && ['uploadFile', 'check', 'uncheck', 'selectOption'].includes(command.action));
         let editFailed = false;
         if (command.action !== 'waitForPage') linkCandidate = undefined;
         if (command.action === 'click' && snapshot.navigationTargets?.some(link => link.elementRef === command.id)) {
@@ -469,13 +562,18 @@
           } catch (error) { pending = null; throw error; }
         }
         try {
-          const result = await invoke('execute', [snapshot.snapshotId, 0, ...(approvalToken ? [approvalToken] : [])]);
+          if (attachment) uploads.add(command.fileId);
+          const result = await invoke('execute', attachment
+            ? [snapshot.snapshotId, 0, approvalToken ?? null, { ...attachment, origin: attachmentOrigin }]
+            : [snapshot.snapshotId, 0, ...(approvalToken ? [approvalToken] : [])]);
           if (['scroll', 'scrollIn'].includes(command.action) && typeof result?.moved === 'boolean') entry.target = `${entry.target} · ${result.moved ? 'scroll moved' : 'scroll did not move'}`;
           if (result?.recoveryResult) entry.target = result.recoveryResult.slice(0, 500);
+          if (liveWorkflow && typeof result?.moved === 'boolean') localVerification = result.moved;
+          if (liveWorkflow && result?.conditionMet) localVerification = true;
           if (result?.conditionMet) entry.target = `${entry.target} · wait condition met`;
         }
         catch (error) {
-          if (error.dispatched === false) { if (command.action === 'click') linkCandidate = undefined; pending = null; throw error; }
+          if (error.dispatched === false) { if (attachment) uploads.delete(command.fileId); if (command.action === 'click') linkCandidate = undefined; pending = null; throw error; }
           if (controller.signal.aborted) {
             entry.outcome = 'unconfirmed'; history.push(entry); completed.push({ ...command, ...entry }); pending = null;
             throw error;
@@ -499,7 +597,7 @@
           }
         }
         if (editing && !editFailed) {
-          send('Verifying text change');
+          send(textEdit ? 'Verifying text change' : 'Verifying selection');
           try {
             await invoke('settle', []);
             const verification = await invoke('verifyEdit', [snapshot.snapshotId, 0]);
@@ -507,10 +605,11 @@
           } catch { editFailed = true; }
           if (editFailed) entry.outcome = 'unconfirmed';
         }
+        if (editing) localVerification = !editFailed;
         seen.add(key);
         history.push(entry); completed.push({ ...command, ...entry, ...(editing ? { editVerified: !editFailed } : {}) }); pending = null;
-        lastOutcome = editing && command.action !== 'choose' && !editFailed ? 'edit_verified' : entry.outcome;
-        if (editFailed) { await ensureActive(); throw new Error('Text change could not be verified. No automatic replay was attempted.'); }
+        lastOutcome = textEdit && command.action !== 'choose' && !editFailed ? 'edit_verified' : entry.outcome;
+        if (editFailed) { await ensureActive(); throw new Error(textEdit ? 'Text change could not be verified. No automatic replay was attempted.' : 'The selection could not be verified. No automatic replay was attempted.'); }
         recoveryContext = undefined;
         send('Running', RelayScript.progressLabel(completed.at(-1), entry.target, true));
         } catch (error) {
@@ -529,7 +628,7 @@
             step--;
             continue;
           }
-          if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < 2 && step < 23) {
+          if (!pending && error.dispatched !== true && recoverable.has(error.code) && recoveries < maxReplans && step < maxDecisions) {
             const formatCorrection = error.code === 'INVALID_DECISION';
             if (formatCorrection) {
               // The provider already received any tab-transition context for this step.
@@ -539,26 +638,29 @@
             legacyFormatRetry = error.legacyInvalidDecision === true;
             recoveries++;
             const message = formatCorrection
-              ? `Attempt ${recoveries} of 2. The model returned an invalid decision. Asking for a corrected response.`
+              ? `Attempt ${recoveries} of ${maxReplans}. The model returned an invalid decision. Asking for a corrected response.`
               : error.message.slice(0, 500);
-            recoveryContext = { code: error.code, message, action: script.slice(0, 4000), attempt: recoveries, dispatchState: 'not_dispatched' };
+            recoveryContext = { code: error.code, message: formatCorrection ? error.message.slice(0, 500) : message, action: script.slice(0, 4000), attempt: recoveries, dispatchState: 'not_dispatched' };
             recoveryContext.inputMode = RelayRecovery.mode(recoveryContext);
             recoveryAttempts.push({ ...recoveryContext, attempt: recoveries });
-            send(formatCorrection ? 'Replanning' : `Refreshing DOM — attempt ${recoveries} of 2`, message);
+            send(formatCorrection ? 'Replanning' : `Refreshing DOM — attempt ${recoveries} of ${maxReplans}`, message);
             continue;
           }
           if (error.code === 'INVALID_DECISION') {
-            throw new Error(`${providerName} returned an invalid decision and the recovery budget is exhausted. No action ran at this step.`);
+            throw new Error(`${providerName} returned an invalid decision after ${recoveries} replans. No action ran at this step. ${error.message.slice(0, 500)}`);
           }
-          if (recoverable.has(error.code) && recoveries >= 2) {
-            if (error.code === 'MODEL_BLOCKED') { send('Blocked', `Recovery limit reached after two replans: ${error.message}`); return; }
-            throw new Error(`Recovery limit reached after two replans: ${error.message}`);
+          if (recoverable.has(error.code) && recoveries >= maxReplans) {
+            if (error.code === 'MODEL_BLOCKED') { send('Blocked', `Recovery limit reached after ${maxReplans} replans: ${error.message}`); return; }
+            throw new Error(`Recovery limit reached after ${maxReplans} replans: ${error.message}`);
           }
           throw error;
         }
       }
-      throw new Error('Reached the limit of 23 model calls.');
-    } catch (error) { send('Stopped', controller.signal.aborted ? stopReason : error.message); }
+      throw new Error(`Reached the limit of ${maxDecisions} decision steps.`);
+    } catch (error) {
+      if (liveWorkflow && history.length > checkedActions) completed.at(-1).verification = 'unconfirmed';
+      send('Stopped', controller.signal.aborted ? stopReason : error.message);
+    }
     finally {
       if (tab?.id != null) await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => globalThis.ClickFlowVisuals?.cancel() }).catch(() => {});
       if (clearReview) await clearReview();

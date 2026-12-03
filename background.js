@@ -364,6 +364,8 @@ chrome.runtime.onConnect.addListener(port => {
           value = await controller.start({
             task: message.task, requestId: message.requestId, tabId,
             provider: ClickFlowStorage.getItem('clickflow-provider') || 'openrouter',
+            liveWorkflow: true,
+            attachments: message.attachments,
             preferredGeminiModel: ClickFlowStorage.getItem('clickflow-gemini-model'),
           });
           chrome.runtime.sendMessage({ type: 'clickflow:task-started' }).catch(() => {});

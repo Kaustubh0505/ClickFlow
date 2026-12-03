@@ -265,6 +265,50 @@ document.querySelector('#run').addEventListener('click', () => {
     assert(error.dispatched === true && run.count === 0, 'Started command was replayable or submitted changed details');
     errorOf(() => RelayPage.execute(snapshot.snapshotId, 0, review.token)); assert(run.count === 0, 'Consumed approval replayed');
   });
+  test('Live workflow stages a file in a multi-step form and approves only the final submission', () => {
+    let submissions = 0;
+    fixture.innerHTML = '<form role="search"><label>Search<input type="search"></label><button>Find</button></form>';
+    const captureAndValidate = (script, label) => {
+      const current = RelayPage.capture();
+      const ref = label && current.snapshotText.split('\n').find(line => line.startsWith('[e') && line.includes(JSON.stringify(label)))?.match(/^\[(e\d+)\]/)?.[1];
+      const text = ref ? script.replace('TARGET', ref) : script;
+      return { current, ...RelayPage.validate(current.snapshotId, text, { workflow: true }) };
+    };
+    let phase = captureAndValidate('relay.fill("TARGET", "sample");', 'Search');
+    assert(!phase.confirmationRequired, 'Search edit was gated');
+    RelayPage.execute(phase.current.snapshotId, 0);
+    assert(RelayPage.verifyEdit(phase.current.snapshotId, 0).verified, 'Search edit did not verify');
+    fixture.querySelector('form').onsubmit = event => {
+      event.preventDefault();
+      fixture.innerHTML = '<form method="post"><label>Category<select><option>General</option><option>Testing</option></select></label><label>Attachment<input type="file" accept=".txt"></label><button type="button">Continue</button></form>';
+      const form = fixture.querySelector('form'), next = form.querySelector('button');
+      next.onclick = () => { next.remove(); form.insertAdjacentHTML('beforeend', '<button>Continue</button>'); };
+      form.onsubmit = submit => { submit.preventDefault(); submissions++; fixture.textContent = 'Receipt ready'; };
+    };
+    phase = captureAndValidate('relay.click("TARGET");', 'Find');
+    assert(!phase.confirmationRequired, 'Read-only search was gated');
+    RelayPage.execute(phase.current.snapshotId, 0);
+    phase = captureAndValidate('relay.selectOption("TARGET", "Testing");', 'Category');
+    RelayPage.execute(phase.current.snapshotId, 0);
+    assert(RelayPage.verifyEdit(phase.current.snapshotId, 0).verified, 'Dropdown selection did not verify');
+    phase = captureAndValidate('relay.uploadFile("TARGET", "f1");', 'Attachment');
+    assert(!phase.confirmationRequired, 'Selecting a form attachment was gated');
+    RelayPage.execute(phase.current.snapshotId, 0, null, { id: 'f1', origin: location.origin, data: 'SGk=', name: 'sample.txt', type: 'text/plain', size: 2 });
+    assert(RelayPage.verifyEdit(phase.current.snapshotId, 0).verified, 'Attachment did not verify');
+    phase = captureAndValidate('relay.click("TARGET");', 'Continue');
+    assert(!phase.confirmationRequired, 'Intermediate Continue was gated');
+    RelayPage.execute(phase.current.snapshotId, 0);
+    phase = captureAndValidate('relay.click("TARGET");', 'Continue');
+    assert(phase.confirmationRequired, 'Final Continue did not require approval');
+    const cancelled = RelayPage.prepareConfirmation(phase.current.snapshotId);
+    RelayPage.clearConfirmation(phase.current.snapshotId);
+    errorOf(() => RelayPage.execute(phase.current.snapshotId, 0, cancelled.token));
+    assert(submissions === 0, 'Cancelled submission ran');
+    const approved = RelayPage.prepareConfirmation(phase.current.snapshotId);
+    RelayPage.execute(phase.current.snapshotId, 0, approved.token);
+    errorOf(() => RelayPage.execute(phase.current.snapshotId, 0, approved.token));
+    assert(submissions === 1 && fixture.textContent === 'Receipt ready', 'Approved submission did not produce one receipt');
+  });
   RelayPage.clearConfirmation(); fixture.replaceChildren(); document.querySelector('header').inert = false;
   document.querySelector('#results').hidden = false; document.querySelector('#summary').hidden = false;
   const passed = results.filter(item => item.pass).length;
@@ -272,3 +316,5 @@ document.querySelector('#run').addEventListener('click', () => {
   document.querySelector('#results').replaceChildren(...results.map(item => { const row = document.createElement('li'); row.className = item.pass ? 'pass' : 'fail'; row.textContent = `${item.pass ? 'PASS' : 'FAIL'}: ${item.name}${item.error ? ' — ' + item.error : ''}`; return row; }));
   document.title = `${passed === results.length ? 'PASS' : 'FAIL'}: ClickFlow confirmation checks`;
 });
+
+if (new URLSearchParams(location.search).has('autorun')) document.querySelector('#run').click();

@@ -25,8 +25,18 @@
         await checkpoint();
       }
     })();
-    async function start({ requestId, task, tabId, provider, preferredGeminiModel }) {
+    async function start({ requestId, task, tabId, provider, preferredGeminiModel, liveWorkflow = false, attachments = [] }) {
       await ready;
+      if (!Array.isArray(attachments) || attachments.length > 4 ||
+          attachments.some((file, index) => !file || file.id !== 'f' + (index + 1) ||
+            typeof file.name !== 'string' || !file.name || file.name.length > 255 ||
+            typeof file.type !== 'string' || file.type.length > 160 ||
+            !Number.isInteger(file.size) || file.size < 0 || file.size > 4194304 ||
+            typeof file.data !== 'string' || file.data.length !== Math.ceil(file.size / 3) * 4 ||
+            !/^[A-Za-z0-9+/]*={0,2}$/.test(file.data)) ||
+          attachments.reduce((total, file) => total + file.size, 0) > 4194304) {
+        throw new Error('Invalid task attachments. Attach up to four files totaling 4 MiB.');
+      }
       if (typeof requestId !== 'string' || requestId.length > 100 || !requestId) throw new Error('Invalid request ID.');
       if (requests.has(requestId) || view.task?.requestId === requestId) return { runId: requests.get(requestId) || view.task.id, duplicate: true };
       if (starting || runningId || engine.busy || view.execution?.running) throw new Error('A task is already running.');
@@ -60,7 +70,7 @@
         const runId = view.task.id;
         const operation = engine.run(task.trim(), state => {
           view.execution = state; emit(); checkpoint().catch(() => {});
-        }, { provider, geminiModel, tabId, onCheckpoint: checkpoint, onLog: log, onReviewSurface: waitForReviewSurface, getUIRevision: () => uiRevision,
+        }, { provider, geminiModel, tabId, liveWorkflow, attachments, askInformation: askDestination, onCheckpoint: checkpoint, onLog: log, onReviewSurface: waitForReviewSurface, getUIRevision: () => uiRevision,
           onTarget: async (target, options) => { view.task.tabId = target.id; view.task.windowId = target.windowId; emit(); return await onTarget(target, options); } });
         Promise.resolve(operation).catch(error => {
           view.execution = { ...view.execution, running: false, status: 'Stopped', detail: error.message };
@@ -94,6 +104,13 @@
         const cleanup = () => { signal.removeEventListener('abort', abort); view.clarification = null; destination = null; emit(); };
         const abort = () => { cleanup(); reject(new Error('Task cancelled.')); };
         destination = { id, answer(url, remember, choiceIndex) {
+          if (request.information) {
+            if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= choices.length) {
+              throw new Error('Choose one of the available options.');
+            }
+            uiRevision++; cleanup(); resolve(choices[choiceIndex].title);
+            return;
+          }
           if (request.selectTab && (choiceIndex !== undefined || !request.allowAddress)) {
             if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= Math.min(50, choices.length)) throw new Error('Choose an available destination.');
             uiRevision++; cleanup(); resolve(choiceIndex);
