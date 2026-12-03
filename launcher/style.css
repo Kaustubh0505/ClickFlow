@@ -148,16 +148,6 @@ textarea:focus-visible {
 .widget-wordmark > span {
   color: #6e56cf;
 }
-.widget-provider {
-  font-size: 8px;
-  letter-spacing: .1px;
-  color: #797281;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  margin-left: auto;
-  max-width: 80px;
-}
 .small-button {
   width: 25px;
   height: 25px;
@@ -385,7 +375,6 @@ svg {
 .floating-composer textarea[data-pointer-focus]:focus {
   outline: none;
 }
-.widget-provider,
 .widget-status,
 .widget-detail {
   color: #665d73;
@@ -459,3 +448,10 @@ html:has(.is-reviewing), body:has(.is-reviewing) { overscroll-behavior-y: contai
 .approval-footer { flex: none; padding-top: 8px; border-top: 1px solid #e4ddef; }
 .approval-footer .approval-notice { margin: 0 0 6px; color: #6047a5; font-size: 11px; }
 .approval-footer .review-actions { position: static; flex-wrap: wrap; padding: 0; }
+
+:is(.small-button, .send-widget, .voice-widget) {
+  transition: background-color 120ms, color 120ms, transform 120ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.small-button, .send-widget, .voice-widget):enabled:active { transform: scale(.96); }
+}

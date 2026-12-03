@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { motion, MotionConfig, useReducedMotion } from 'motion/react';
+import { animate, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import { createBotVoice } from './bot-voice.mjs';
 import { Robot } from './robot.jsx';
 import { expressionFor } from './state.mjs';
@@ -62,7 +62,10 @@ function Launcher() {
   const [task, setTask] = useState(globalThis.ClickFlowStorage?.getItem('clickflow-composer-draft') || ''), [error, setError] = useState(''), [starting, setStarting] = useState(false), [voiceState, setVoiceState] = useState({ phase: 'idle', message: '' });
   const voiceRef = useRef(null), inputRef = useRef(null);
   const [visible, setVisible] = useState(true), [dragging, setDragging] = useState(false), [previewPanel, setPreviewPanel] = useState(false), [celebrated, setCelebrated] = useState(false);
-  const card = useRef(null);
+  const card = useRef(null), mascotRow = useRef(null);
+  const [opening, setOpening] = useState(preview ? 1 : 0);
+  const direction = useRef('below'), entrance = useRef(null);
+
   const [geometry, setGeometry] = useState(null);
   const [cardHeight, setCardHeight] = useState(160);
   const anchor = useRef({ x: innerWidth - 80, y: innerHeight - 210 });
@@ -72,7 +75,6 @@ function Launcher() {
   const busy = Boolean(execution?.running), stateMood = voiceState.phase === 'recording' ? 'listening' : expressionFor(execution), mood = stateMood === 'happy' && celebrated ? 'idle' : stateMood;
   const providerId = (busy && shared.task?.provider) || globalThis.ClickFlowStorage?.getItem('clickflow-provider') || 'openrouter';
   const provider = config?.providers?.find(item => item.id === providerId);
-  const providerLabel = { openrouter: 'OpenRouter', gemini: 'Gemini' }[providerId];
   const ready = preview || Boolean(provider?.configured && !config?.error);
   const generating = ['Generating action', 'Generating next action'].includes(execution?.status);
   const phase = generating ? 'Generate action' : execution?.status || 'Ready';
@@ -128,7 +130,10 @@ function Launcher() {
   }, [busy, visible, shared.clarification, execution?.confirmation, execution?.completed]);
   useEffect(() => {
     const update = event => {
-      if (event.source === parent && event.data?.type === 'clickflow:layout' && event.origin !== location.origin) setGeometry(event.data.geometry);
+      if (event.source === parent && event.data?.type === 'clickflow:layout' && event.origin !== location.origin) {
+        setGeometry(event.data.geometry);
+        setOpening(event.data.opening || 0);
+      }
     };
     if (!preview) { addEventListener('message', update); return () => removeEventListener('message', update); }
     const place = () => setGeometry(ClickFlowLayout.layout({ ...anchor.current, width: innerWidth, height: innerHeight, cardHeight }));
@@ -141,6 +146,18 @@ function Launcher() {
     addEventListener('clickflow:preview-state', change);
     return () => removeEventListener('clickflow:preview-state', change);
   }, []);
+  const placed = Boolean(geometry);
+  useLayoutEffect(() => { direction.current = geometry?.direction; }, [geometry]);
+  useLayoutEffect(() => {
+    if (!opening || !visible || !placed || reduced) return;
+    const enter = (node, offset, duration, delay) => animate(node,
+      { opacity: [0, 1], transform: [`translateY(${offset}px)`, 'translateY(0px)'] },
+      { duration, delay, ease: 'easeOut' });
+    const mascot = enter(mascotRow.current, 6, .16, 0);
+    const box = enter(card.current, direction.current === 'above' ? 4 : -4, .18, .04);
+    entrance.current = () => { mascot.cancel(); box.cancel(); };
+    return () => { entrance.current?.(); entrance.current = null; };
+  }, [opening, visible, placed, reduced]);
   function openPanel(event) {
     if (event && !event.nativeEvent.isTrusted) return;
     voiceRef.current?.cancel();
@@ -149,6 +166,7 @@ function Launcher() {
   }
   function pointerDown(event) {
     if (event.button !== 0 || !event.isPrimary || !event.nativeEvent.isTrusted || drag.current) return;
+    entrance.current?.();
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.screenX, y: event.screenY, moved: false, anchor: { ...anchor.current } };
@@ -200,7 +218,7 @@ function Launcher() {
     {visible ? <motion.section ref={shell} className={`launcher ${preview ? 'preview-launcher' : ''}`} aria-label="ClickFlow assistant"
       style={geometry ? { position: preview ? 'fixed' : 'relative', width: geometry.width, height: geometry.height,
         ...(preview ? { left: geometry.left, top: geometry.top, right: 'auto', bottom: 'auto' } : {}) } : undefined} initial={false}>
-      <div className="mascot-row" style={geometry ? { left: geometry.robotLeft, top: geometry.robotTop } : undefined}>
+      <div ref={mascotRow} className="mascot-row" style={geometry ? { left: geometry.robotLeft, top: geometry.robotTop } : undefined}>
         <span className="mascot-glow" />
         <motion.button type="button" className="mascot-handle" aria-label="Open ClickFlow side panel. Drag to move; use arrow keys to reposition."
           title="Drag to move · Double-click to open panel" animate={{ scale: 1, rotate: 0 }}
@@ -225,7 +243,6 @@ function Launcher() {
         style={geometry ? { left: geometry.cardLeft, top: geometry.cardTop, width: geometry.cardWidth, maxHeight: geometry.cardHeight } : undefined}
         transition={{ duration: reduced ? 0 : 0.16 }}>
         <div className="widget-topline">
-          {!preview && providerLabel && <span className="widget-provider">{providerLabel}</span>}
           <button type="button" className="small-button" onClick={openPanel} aria-label="Open side panel and settings" title="Open side panel"><Glyph type="expand" /></button>
           {reviewing && <button type="button" className="small-button" onClick={stop} aria-label="Stop task" title="Stop task"><Glyph type="stop" /></button>}
           {!busy && !starting ? <button type="button" className="small-button" onClick={() => { voiceRef.current?.cancel(); if (preview) setVisible(false); else RelayExtension.hideBot(); }} aria-label="Hide ClickFlow"><Glyph type="close" /></button> : null}
@@ -257,10 +274,10 @@ function Launcher() {
         {voiceState.phase === 'microphone-error' && !preview && <button type="button" className="review-button" onClick={() => RelayExtension.voicePermission().catch(failure => setError(failure.message))}>Enable microphone</button>}
         {detail ? <p className={`widget-detail ${error || mood === 'concerned' ? 'error' : ''}`}>{RelayScript.displayMessage(detail, execution?.status || 'The action could not run.')}</p> : null}
         {!ready && config ? <button type="button" className="review-button" onClick={event => {
-          if (!preview && globalThis.ClickFlowCloud && event.nativeEvent.isTrusted) {
+          if (!preview && !config.error && globalThis.ClickFlowCloud && event.nativeEvent.isTrusted) {
             RelayExtension.openKeySettings().catch(failure => setError(failure.message));
           } else openPanel(event);
-        }}>{globalThis.ClickFlowCloud ? 'Add API key' : 'Open settings'} <span>↗</span></button> : null}
+        }}>{config.error ? 'Open side panel' : globalThis.ClickFlowCloud ? 'Add API key' : 'Open settings'} <span>↗</span></button> : null}
         </>}
         {reviewing && error && <p className="widget-detail error" role="alert">{error}</p>}
         <FloatingReview key={execution?.confirmation?.id || shared.clarification?.id || 'none'} shared={shared}

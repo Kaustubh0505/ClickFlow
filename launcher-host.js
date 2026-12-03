@@ -10,6 +10,7 @@
   shadow.append(frame);
   frame.addEventListener('load', place);
   let x = 0, y = 0, height = 218, dismissed = true, hidden = false, token, drag = null, busy = false;
+  let opening = 0;
   let lastFocus = document.activeElement, restoreTimer;
   const owns = node => Boolean(node && (node === host || node === shadow || node === frame || node.getRootNode?.() === shadow));
   const area = () => ({ left: visualViewport?.offsetLeft || 0, top: visualViewport?.offsetTop || 0,
@@ -22,7 +23,7 @@
     host.style.left = geometry.left + 'px'; host.style.top = geometry.top + 'px';
     host.style.setProperty('visibility', hidden || dismissed ? 'hidden' : 'visible', 'important');
     frame.contentWindow?.postMessage({ type: 'clickflow:visibility', visible: !hidden && !dismissed && host.isConnected }, new URL(chrome.runtime.getURL('/')).origin);
-    frame.contentWindow?.postMessage({ type: 'clickflow:layout', geometry }, new URL(chrome.runtime.getURL('/')).origin);
+    frame.contentWindow?.postMessage({ type: 'clickflow:layout', geometry, opening: dismissed ? 0 : opening }, new URL(chrome.runtime.getURL('/')).origin);
   }
 
   function mount() {
@@ -30,7 +31,7 @@
     try { if (!host.matches(':popover-open')) host.showPopover(); } catch { /* Fixed-position fallback for older hosts. */ }
     place();
   }
-  function show() { dismissed = false; mount(); }
+  function show() { if (dismissed) opening++; dismissed = false; mount(); }
   function restoreFocus() {
     if (owns(document.activeElement) && lastFocus?.isConnected && !owns(lastFocus)) lastFocus.focus?.({ preventScroll: true });
   }

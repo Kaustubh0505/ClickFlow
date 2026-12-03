@@ -6,17 +6,20 @@ const source = await readFile(new URL('../launcher/main.jsx', import.meta.url), 
 const handlers = source.slice(source.indexOf('  function pointerDown(event)'), source.indexOf('  async function submit(event)'));
 function setup() {
   const messages = [], captured = new Set();
+  let entranceCancellations = 0;
   const target = { focus() {}, setPointerCapture: id => captured.add(id), hasPointerCapture: id => captured.has(id), releasePointerCapture: id => captured.delete(id) };
   const context = vm.createContext({ preview: false, drag: { current: null }, anchor: { current: { x: 100, y: 100 } }, lastDrag: { current: 0 },
+    entrance: { current: () => { entranceCancellations++; } },
     setDragging() {}, bridge: (type, data) => messages.push({ type, data }) });
   vm.runInContext(handlers, context);
   const event = (x, y, id = 1) => ({ button: 0, isPrimary: true, nativeEvent: { isTrusted: true }, pointerId: id, screenX: x, screenY: y, currentTarget: target });
-  return { context, messages, captured, event };
+  return { context, messages, captured, event, get entranceCancellations() { return entranceCancellations; } };
 }
 test('Dragging captures the pointer and moves only after six pixels, beyond widget bounds', () => {
   const h = setup();
   h.context.pointerDown(h.event(100, 100));
   assert.ok(h.captured.has(1));
+  assert.equal(h.entranceCancellations, 1);
   h.context.pointerMove(h.event(103, 100));
   assert.equal(h.messages.length, 1);
   h.context.pointerMove(h.event(106, 100));
