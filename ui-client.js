@@ -75,6 +75,13 @@
   }
   const send = async (type, value) => { await ensureConnection(); return request(type, value); };
   const quiet = (type, value) => send(type, value).catch(error => console.error(error.message));
+  async function openSettings(target) {
+    if (!Number.isInteger(authorizedWindowId)) throw new Error('ClickFlow is connecting. Try again in a moment.');
+    const slot = 'clickflow-open-key-settings-' + authorizedWindowId;
+    // Call Chrome synchronously while the click still carries user activation.
+    const opened = chrome.sidePanel.open({ windowId: authorizedWindowId });
+    await Promise.all([opened, chrome.storage.session.set({ [slot]: { target, time: Date.now() } })]);
+  }
   globalThis.RelayExtension = Object.freeze({ ready, start, run, activeTab,
     subscribe(fn) { listeners.add(fn); fn(state, config); return () => listeners.delete(fn); },
     voiceStart: voiceId => send('voice-start', { voiceId }),
@@ -88,13 +95,8 @@
     stop: () => quiet('stop'), confirm: reviewId => send('confirm', { reviewId }), reject: reviewId => send('reject', { reviewId }),
     answerDestination: (questionId, url, remember = false, choiceIndex) => send('answer-destination', { questionId, url, remember, choiceIndex }),
     refreshConfig: () => quiet('refresh-config'),
-    openKeySettings: async () => {
-      if (!Number.isInteger(authorizedWindowId)) throw new Error('ClickFlow is connecting. Try again in a moment.');
-      const slot = 'clickflow-open-key-settings-' + authorizedWindowId;
-      // Call Chrome synchronously while the click still carries user activation.
-      const opened = chrome.sidePanel.open({ windowId: authorizedWindowId });
-      await Promise.all([opened, chrome.storage.session.set({ [slot]: Date.now() })]);
-    },
+    openKeySettings: () => openSettings('key'),
+    openTabSettings: () => openSettings('tabs'),
     openPanel: () => chrome.sidePanel.open({ windowId: authorizedWindowId }),
     get busy() { return Boolean(state.execution?.running); },
   });

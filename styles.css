@@ -222,3 +222,15 @@
   .destination-remember { margin-top: 9px; }
   .destination-actions { padding-block: 10px; }
 }
+
+.execution-plan { margin: 8px 0; font-size: 12px; overflow-wrap: anywhere; }
+.execution-plan summary { cursor: pointer; }
+.execution-plan li { margin-block: 5px; }
+.execution-plan small { display: block; }
+
+.destination-alternate { margin-block: 8px; }
+.destination-alternate summary { cursor: pointer; }
+.destination-alternate form { margin-block: 8px; }
+
+.composer-heading { display: flex; align-items: center; gap: 6px; margin-block-end: 3px; color: var(--accent-hover); font-size: 12px; font-weight: 650; }
+.composer-heading svg { width: 14px; height: 14px; }

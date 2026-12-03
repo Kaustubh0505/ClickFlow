@@ -118,8 +118,16 @@
           }
         });
         form.append(label, input, error, save);
-        content.append(form);
-        actions.append(cancel, confirm);
+        if (choices.length) {
+          const alternate = create('details', 'destination-alternate');
+          alternate.append(create('summary', '', 'Enter another address'), form);
+          form.append(confirm);
+          content.append(alternate);
+          actions.append(cancel);
+        } else {
+          content.append(form);
+          actions.append(cancel, confirm);
+        }
       } else actions.append(cancel);
 
       dialog.append(content, actions);
@@ -168,10 +176,10 @@
     const openTabs = tabs.filter(tab => !tab.active && address(tab.url));
     const matches = openTabs.filter(tab => normalize(tab.title || '').includes(normalize(proposal.name)) ||
       (suggestion && new URL(tab.url).origin === new URL(suggestion).origin));
-    const others = openTabs.filter(tab => !matches.includes(tab));
-    const suggested = suggestion && !tabs.some(tab => tab.url === suggestion) ? [{ title: proposal.name, url: suggestion, suggested: true }] : [];
-    const choices = [...matches.map(tab => ({ ...tabChoice(tab), tabId: tab.id })), ...suggested,
-      ...others.map(tab => ({ ...tabChoice(tab), tabId: tab.id }))].slice(0, 50);
+    const suggested = suggestion && !tabs.some(tab => tab.url === suggestion) &&
+      !matches.some(tab => new URL(tab.url).origin === new URL(suggestion).origin)
+      ? [{ title: proposal.name, url: suggestion, suggested: true }] : [];
+    const choices = [...matches.map(tab => ({ ...tabChoice(tab), tabId: tab.id })), ...suggested].slice(0, 50);
     const value = await ask({ name: proposal.name, reason, selectTab: true, allowAddress: true },
       choices.map(({ title, url, suggested }) => ({ title, url, ...(suggested ? { suggested } : {}) })), signal);
     if (typeof value === 'string') {

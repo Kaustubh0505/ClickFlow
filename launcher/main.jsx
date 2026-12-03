@@ -44,16 +44,28 @@ function FloatingReview({ shared, onError, onPreview }) {
       </button><button type="button" onClick={event => { if (event.nativeEvent.isTrusted) respond('cancel'); }}>Cancel</button></div>
     </div>
   </section>;
+  if (question?.request.information) return <section className="floating-review" aria-label="Choose an option">
+    <h3>{RelayScript.displayMessage(question.request.reason, 'Choose an option.')}</h3>
+    {question.choices.map((choice, index) => <button type="button" className="destination-choice" disabled={pending} key={index}
+      onClick={event => { if (event.nativeEvent.isTrusted) respond('answer', index); }}>{choice.title}</button>)}
+    <div className="review-actions"><button type="button" onClick={event => { if (event.nativeEvent.isTrusted) respond('cancel'); }}>Cancel</button></div>
+  </section>;
   if (question) return <section className="floating-review" aria-label="Choose website destination">
     <h3>{question.request.selectTab ? 'Where should ClickFlow continue?' : `Which website is “${question.request.name}”?`}</h3>
     {question.request.reason && <p>{RelayScript.displayMessage(question.request.reason, 'Choose where to continue this task.')}</p>}
-    <form onSubmit={event => { event.preventDefault(); if (event.nativeEvent.isTrusted && (!question.request.selectTab || question.request.allowAddress)) respond('answer', url); }}>
+    <div>
       {question.choices.map((choice, index) => <button type="button" className="destination-choice" disabled={pending} key={index}
         onClick={event => { if (event.nativeEvent.isTrusted) respond('answer', question.request.selectTab ? index : choice.url); }}>{choice.suggested && 'Suggested · '}{choice.title}<small>{choice.url}</small></button>)}
-      {(!question.request.selectTab || question.request.allowAddress) && <><label>Website URL<input type="url" required value={url} onChange={event => setURL(event.target.value)} placeholder="https://example.com" disabled={pending} /></label>
-      <label className="remember-choice"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} disabled={pending} />Remember this name on this device</label></>}
-      <div className="review-actions">{(!question.request.selectTab || question.request.allowAddress) && <button disabled={pending} type="submit">Continue</button>}<button type="button" disabled={pending} onClick={event => { if (event.nativeEvent.isTrusted) respond('cancel'); }}>Cancel</button></div>
-    </form>
+      {(!question.request.selectTab || question.request.allowAddress) && <details className="destination-alternate" open={!question.choices.length || undefined}>
+        <summary>{question.choices.length ? 'Enter another address' : 'Enter a website address'}</summary>
+        <form onSubmit={event => { event.preventDefault(); if (event.nativeEvent.isTrusted && url.trim()) respond('answer', url.trim()); }}>
+          <label>Website address<input type="text" inputMode="url" required value={url} onChange={event => setURL(event.target.value)} placeholder="https://example.com" disabled={pending} /></label>
+          <label className="remember-choice"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} disabled={pending} />Remember this name on this device</label>
+          <button disabled={pending} type="submit">Continue</button>
+        </form>
+      </details>}
+      <div className="review-actions"><button type="button" disabled={pending} onClick={event => { if (event.nativeEvent.isTrusted) respond('cancel'); }}>Cancel</button></div>
+    </div>
   </section>;
   return null;
 }
@@ -243,14 +255,14 @@ function Launcher() {
         style={geometry ? { left: geometry.cardLeft, top: geometry.cardTop, width: geometry.cardWidth, maxHeight: geometry.cardHeight } : undefined}
         transition={{ duration: reduced ? 0 : 0.16 }}>
         <div className="widget-topline">
+          <label className="widget-wordmark" htmlFor={reviewing ? undefined : "floating-task"}>ClickFlow<span>.</span></label>
           <button type="button" className="small-button" onClick={openPanel} aria-label="Open side panel and settings" title="Open side panel"><Glyph type="expand" /></button>
           {reviewing && <button type="button" className="small-button" onClick={stop} aria-label="Stop task" title="Stop task"><Glyph type="stop" /></button>}
           {!busy && !starting ? <button type="button" className="small-button" onClick={() => { voiceRef.current?.cancel(); if (preview) setVisible(false); else RelayExtension.hideBot(); }} aria-label="Hide ClickFlow"><Glyph type="close" /></button> : null}
         </div>
         {!reviewing && <>
         <form onSubmit={submit} className="floating-composer">
-          <label className="sr-only" htmlFor="floating-task">Describe your browser task</label>
-          <textarea ref={inputRef} id="floating-task" rows="1" maxLength={2000} placeholder="Ask ClickFlow…" value={task} disabled={busy || starting}
+          <textarea ref={inputRef} id="floating-task" rows="2" maxLength={2000} placeholder="What should I do?" value={task} disabled={busy || starting}
             onPointerDown={event => { event.currentTarget.dataset.pointerFocus = "true"; }}
             onBlur={event => { delete event.currentTarget.dataset.pointerFocus; }}
             onChange={event => { setTask(event.target.value); globalThis.ClickFlowStorage?.setItem('clickflow-composer-draft', event.target.value); }} onKeyDown={event => {
@@ -268,8 +280,15 @@ function Launcher() {
           </button>
           {busy ? <button type="button" className="send-widget stop-widget" onClick={stop} aria-label="Stop task" title="Stop task"><Glyph type="stop" /></button> : <button className="send-widget" type="submit" disabled={!task.trim() || !ready || starting || voiceActive} aria-label="Run task"><Glyph type="send" /></button>}
         </form>
+        {execution?.plan && <details className="execution-plan"><summary>Task plan</summary>
+          <ol>{[...execution.plan.done, ...execution.plan.remaining].map((step, index) =>
+            <li key={index}>{index < execution.plan.done.length ? 'Verified · ' : ''}{step.goal}<small>{step.success}</small></li>)}</ol>
+        </details>}
         {execution?.status && <div className="widget-status" role="status" aria-live="polite">{!showThinkingDots && <span className={`activity-dot ${busy ? 'active' : ''}`} />}<span>{execution?.step ? `Step ${execution.step} · ` : ''}{phase}{showThinkingDots && <span className="bot-thinking-dots" aria-hidden="true"><i /><i /><i /></span>}</span></div>}
-        {busy && execution?.retryId && <button type="button" className="review-button" onClick={() => RelayExtension.retry(execution.retryId).catch(e => setError(e.message))}>Retry this step</button>}
+        {execution?.status === 'Tab actions required' && <button type="button" className="review-button" onClick={event => {
+          if (event.nativeEvent.isTrusted) RelayExtension.openTabSettings().catch(error => setError(error.message));
+        }}>Open Tab actions settings</button>}
+        {busy && execution?.retryId && <button type="button" className="review-button" onClick={() => RelayExtension.retry(execution.retryId).catch(e => setError(e.message))}>Retry now</button>}
         {voiceState.message && <div className="widget-status" role="status" aria-live="polite">{voiceState.message}</div>}
         {voiceState.phase === 'microphone-error' && !preview && <button type="button" className="review-button" onClick={() => RelayExtension.voicePermission().catch(failure => setError(failure.message))}>Enable microphone</button>}
         {detail ? <p className={`widget-detail ${error || mood === 'concerned' ? 'error' : ''}`}>{RelayScript.displayMessage(detail, execution?.status || 'The action could not run.')}</p> : null}

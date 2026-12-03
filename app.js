@@ -135,8 +135,46 @@ function planSteps(prompt) {
     ['Check in with you', 'Review the proposed steps before taking any action.']
   ];
 }
+function promptForInformation(reason, choices, signal) {
+  const dialog = element('dialog', 'destination-dialog');
+  const heading = element('h2', '', RelayScript.displayMessage(reason, 'Choose an option.'));
+  heading.id = 'clarification-title';
+  heading.tabIndex = -1;
+  dialog.setAttribute('aria-labelledby', heading.id);
+  const content = element('div', 'destination-content');
+  const options = element('div', 'destination-options');
+  const actions = element('div', 'destination-actions');
+  const cancel = element('button', 'secondary-button', 'Cancel');
+  cancel.type = 'button';
+  content.append(heading, options);
+  actions.append(cancel);
+  dialog.append(content, actions);
+  return new Promise((resolve, reject) => {
+    const finish = (value) => {
+      signal.removeEventListener('abort', abort);
+      dialog.remove();
+      if (Number.isInteger(value)) resolve(value); else reject(new Error('Task cancelled.'));
+    };
+    const abort = () => finish();
+    if (signal.aborted) return abort();
+    choices.forEach(({ title }, index) => {
+      const button = element('button', 'destination-option', title);
+      button.type = 'button';
+      button.onclick = event => { if (event.isTrusted) finish(index); };
+      options.append(button);
+    });
+    signal.addEventListener('abort', abort, { once: true });
+    cancel.addEventListener('click', abort);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); abort(); });
+    document.body.append(dialog);
+    dialog.showModal();
+    heading.focus();
+  });
+}
 function renderExecution() {
-  const root = $('#plan-view'); root.replaceChildren();
+  const root = $('#plan-view');
+  const planOpen = root.querySelector('.execution-plan')?.open ?? true;
+  root.replaceChildren();
   root.setAttribute('aria-label', 'Task execution');
   const heading = element('h2', '', `${execution.step ? `Step ${execution.step}: ` : ''}${execution.status}`);
   if (execution.running && ['Generating action', 'Replanning'].includes(execution.status)) {
@@ -146,14 +184,34 @@ function renderExecution() {
     heading.append(dots);
   }
   root.append(element('div', 'task-bubble', currentTask.prompt), heading);
+  if (execution.plan) {
+    const plan = element('details', 'execution-plan');
+    plan.open = planOpen;
+    const list = element('ol');
+    for (const [steps, complete] of [[execution.plan.done, true], [execution.plan.remaining, false]]) {
+      for (const step of steps) {
+        const item = element('li', '', complete ? 'Verified · ' + step.goal : step.goal);
+        item.append(element('small', '', step.success));
+        list.append(item);
+      }
+    }
+    plan.append(element('summary', '', 'Task plan'), list);
+    root.append(plan);
+  }
   if (execution.running) {
     const stop = element('button', 'execution-stop', 'Stop task');
     stop.type = 'button'; stop.addEventListener('click', () => extension.stop()); root.append(stop);
   }
   const detail = element('p', 'plan-description', RelayScript.displayMessage(execution.detail, execution.status));
   detail.setAttribute('role', 'status'); root.append(detail);
+  if (execution.status === 'Tab actions required') {
+    const settings = element('button', 'secondary-button', 'Open Tab actions settings');
+    settings.type = 'button';
+    settings.onclick = openTabSettings;
+    root.append(settings);
+  }
   if (execution.running && execution.retryId) {
-    const retry = element('button', 'secondary-button', 'Retry this step');
+    const retry = element('button', 'secondary-button', 'Retry now');
     retry.onclick = () => extension.retry(execution.retryId).catch(error => notify(error.message));
     root.append(retry);
   }
@@ -449,6 +507,11 @@ function openKeySettings() {
   if (!$('#settings-dialog').open) $('#settings-open').click();
   $('#cloud-key').focus();
 }
+function openTabSettings() {
+  if (!$('#settings-dialog').open) $('#settings-open').click();
+  $('#enable-tab-actions').scrollIntoView({ block: 'center' });
+  $('#enable-tab-actions').focus({ preventScroll: true });
+}
 $('#connect-provider').addEventListener('click', openKeySettings);
 $('#settings-open').addEventListener('click', () => {
   let websites = $('#saved-websites');
@@ -563,7 +626,10 @@ if (extension?.subscribe) {
     if (shared.clarification && !question) {
       const pending = shared.clarification, controller = new AbortController();
       question = { id: pending.id, controller };
-      RelayDestinations.prompt(pending.request, pending.choices, controller.signal)
+      const answer = pending.request.information
+        ? promptForInformation(pending.request.reason, pending.choices, controller.signal)
+        : RelayDestinations.prompt(pending.request, pending.choices, controller.signal);
+      answer
         .then(value => typeof value === 'number' ? extension.answerDestination(pending.id, undefined, false, value) : extension.answerDestination(pending.id, value))
         .catch(error => { if (!controller.signal.aborted) { extension.stop(); notify(error.message); } });
     }
@@ -652,14 +718,17 @@ globalThis.ClickFlowStorage?.subscribe(keys => {
 });
 
 // A launcher requests Settings by window so an already-open panel and a freshly
-// mounted one can both land on the key field after Chrome opens the panel.
-if (extension && globalThis.ClickFlowCloud) {
+// mounted one can both focus the requested setting after Chrome opens the panel.
+if (extension) {
   chrome.windows.getCurrent().then(async ({ id }) => {
     const slot = 'clickflow-open-key-settings-' + id;
     const consume = async stamp => {
       if (!stamp) return;
       await chrome.storage.session.remove(slot);
-      if (Date.now() - stamp < 15000) openKeySettings();
+      if (Date.now() - (stamp.time ?? stamp) < 15000) {
+        if (stamp.target === 'tabs') openTabSettings();
+        else openKeySettings();
+      }
     };
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'session' && changes[slot]?.newValue) consume(changes[slot].newValue);

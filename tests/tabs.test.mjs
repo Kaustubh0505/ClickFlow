@@ -232,32 +232,32 @@ test('Cancellation, unexpected activation, window changes, closure and revocatio
     assert.equal(h.panelEvents.size, 0);
   }
 });
-test('Permission denial and feature disable preserve single-tab context; unknown tabs share two recoveries', async () => {
+test('Permission denial and feature disable preserve single-tab context; unknown tabs share five recoveries', async () => {
   for (const options of [{ permission: false }, { optedOut: true }]) {
     const h = await harness({ ...options, actions: [''] }); await h.run();
     assert.equal(h.requests[0].tabs, undefined); assert.equal(h.progress.at(-1).status, 'Model reports complete');
     assert.equal(await h.sandbox.RelayTabs.enable(), options.permission !== false);
   }
-  const h = await harness({ actions: Array(4).fill('relay.switchTab("t99");') }); await h.run();
-  assert.equal(h.requests.length, 3); assert.equal(h.progress.at(-1).recoveryAttempts.length, 2);
+  const h = await harness({ actions: Array(6).fill('relay.switchTab("t99");') }); await h.run();
+  assert.equal(h.requests.length, 6); assert.equal(h.progress.at(-1).recoveryAttempts.length, 5);
   assert.ok(h.requests.slice(1).every(r => r.recoveryContext.code === 'UNKNOWN_TAB' && Boolean(r.screenshot) === (r.recoveryContext.inputMode === 'visual') && !r.history.length));
 });
-test('Ten transitions and two recoveries retain the thirteen-call/capture ceiling', async () => {
-  const urls = Array.from({ length: 10 }, (_, i) => `https://new${i}.test/`);
-  const actions = ['relay.switchTab("t99");', 'relay.switchTab("t99");', ...urls.map(url => `relay.openTab("${url}");`), ''];
+test('Twenty transitions and five replans retain the decision and dispatch limits', async () => {
+  const urls = Array.from({ length: 20 }, (_, i) => `https://new${i}.test/`);
+  const actions = [...Array(5).fill('relay.switchTab("t99");'), ...urls.map(url => `relay.openTab("${url}");`), ''];
   const h = await harness({ task: `Open ${urls.join(' ')}`, actions }); await h.run();
-  assert.equal(h.requests.length, 13); assert.equal(h.captures, 12); assert.equal(h.created, 10); // First recovery is DOM-only.
-  assert.equal(h.progress.at(-1).completed.length, 10);
+  assert.equal(h.requests.length, 26); assert.equal(h.captures, 25); assert.equal(h.created, 20); // First recovery is DOM-only.
+  assert.equal(h.progress.at(-1).completed.length, 20);
   assert.equal(h.progress.at(-1).status, 'Model reports complete');
-  assert.equal(h.requests.at(-1).history.length, 10);
+  assert.equal(h.requests.at(-1).history.length, 20);
   const capped = await harness({ task: `Open ${urls.join(' ')}`, actions: [...actions.slice(0, -1), 'relay.switchTab("t2");'] }); await capped.run();
-  assert.equal(capped.created, 10); assert.equal(capped.requests.length, 13);
-  assert.match(capped.progress.at(-1).detail, /10 dispatched/);
+  assert.equal(capped.created, 20); assert.equal(capped.requests.length, 26);
+  assert.match(capped.progress.at(-1).detail, /20 dispatched/);
 });
 test('Repeated browser actions preserve stable identities across snapshot-local references', async () => {
-  const h = await harness({ actions: Array(6).fill('relay.switchTab("t2");') }); await h.run();
+  const h = await harness({ actions: Array(8).fill('relay.switchTab("t2");') }); await h.run();
   assert.equal(h.progress.at(-1).completed.length, 2);
-  assert.equal(h.progress.at(-1).recoveryAttempts.length, 2);
+  assert.equal(h.progress.at(-1).recoveryAttempts.length, 5);
   assert.ok(h.requests.slice(3).every(r => r.recoveryContext.code === 'NO_PROGRESS'));
 });
 test('Ordinary same-tab follow-up stays text-only after a transition', async () => {
@@ -334,7 +334,7 @@ const propose = (name, url = '') => ({ status: 'needs_destination', action: '', 
 test('Implicit email, calendar and dashboard tasks wait for a choice and resume on the approved website', async () => {
   for (const [task, name, url] of [
     ['Write a leave email', 'Gmail', 'https://mail.google.com/'],
-    ['Schedule an appointment', 'Calendar', 'https://calendar.google.com/'],
+    ['Find the JavaScript types guide', 'MDN', 'https://developer.mozilla.org/'],
     ['Report this month’s sales', 'Sales dashboard', 'https://sales.example.test/'],
   ]) {
     let answer, ready;
@@ -345,6 +345,7 @@ test('Implicit email, calendar and dashboard tasks wait for a choice and resume 
     const choices = await asked;
     assert.equal(h.created, 0);
     assert.ok(!h.requests[0].navigationTargets.includes(url));
+    assert.equal(choices.length, name === 'Sales dashboard' ? 0 : 1, 'Unrelated tabs should stay out of the picker');
     const suggestion = choices.findIndex(choice => choice.url === url);
     assert.equal(suggestion >= 0, name !== 'Sales dashboard');
     answer(suggestion < 0 ? url : suggestion);

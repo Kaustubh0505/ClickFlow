@@ -455,3 +455,15 @@ html:has(.is-reviewing), body:has(.is-reviewing) { overscroll-behavior-y: contai
 @media (prefers-reduced-motion: no-preference) {
   :is(.small-button, .send-widget, .voice-widget):enabled:active { transform: scale(.96); }
 }
+
+.execution-plan { margin: 8px 0; font-size: 12px; overflow-wrap: anywhere; }
+.execution-plan summary { cursor: pointer; }
+.execution-plan li { margin-block: 5px; }
+.execution-plan small { display: block; }
+
+.destination-alternate { margin-block: 8px; }
+.destination-alternate summary { cursor: pointer; }
+.destination-alternate form { margin-block: 8px; }
+
+.widget-topline .widget-wordmark { margin-inline-end: auto; }
+.floating-composer textarea { min-height: 46px; padding-block: 5px; box-sizing: border-box; }
