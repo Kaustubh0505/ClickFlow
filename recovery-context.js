@@ -1,6 +1,7 @@
 /* Shared, dependency-free recovery policy and snapshot observations. No DOM writes. */
 (() => {
   'use strict';
+  const maxReplans = 5;
   const codes = Object.freeze(['INVALID_DECISION', 'UNKNOWN_REFERENCE', 'DETACHED_TARGET', 'TARGET_CHANGED', 'SNAPSHOT_CHANGED', 'DOCUMENT_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS', 'UNSUPPORTED_ACTION', 'UNKNOWN_TAB', 'TAB_UNAVAILABLE']);
   const visualCodes = new Set(['TARGET_CHANGED', 'MODEL_BLOCKED', 'NO_PROGRESS']);
   const events = Object.freeze(['initial_observation', 'document_changed', 'url_changed', 'dialogs_changed', 'validation_errors_changed', 'status_messages_changed', 'visible_controls_changed', 'context_changed', 'occlusion_increased', 'no_filtered_change']);
@@ -97,7 +98,7 @@
   }
   function mode(recovery, observation, forceVisual = false) {
     if (recovery.code === 'INVALID_DECISION') return 'dom';
-    if (forceVisual || recovery.attempt === 2 || visualCodes.has(recovery.code) || observation?.events?.some(event => ['initial_observation', 'dialogs_changed', 'occlusion_increased'].includes(event))) return 'visual';
+    if (forceVisual || recovery.attempt >= 2 || visualCodes.has(recovery.code) || observation?.events?.some(event => ['initial_observation', 'dialogs_changed', 'occlusion_increased'].includes(event))) return 'visual';
     return 'dom';
   }
   function validObservation(value) {
@@ -112,5 +113,5 @@
     const encoded = payload.screenshot?.split(',')[1] || '';
     return { inputMode: payload.screenshot ? 'visual' : 'dom', domCharacters: payload.snapshotText.length, observationCharacters: JSON.stringify(payload.observation || null).length, historyEntries: payload.history?.length || 0, screenshotBytes: encoded ? encoded.length * 3 / 4 - (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0) : 0, requestBytes };
   }
-  globalThis.RelayRecovery = Object.freeze({ codes, observe, compare, mode, validObservation, metrics });
+  globalThis.RelayRecovery = Object.freeze({ maxReplans, codes, observe, compare, mode, validObservation, metrics });
 })();

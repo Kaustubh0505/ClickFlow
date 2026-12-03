@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const recoveryActions = Object.freeze(['waitForPage', 'findControl', 'back']);
-  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'appendText', 'setValue', 'choose', 'scrollIn', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press', 'switchTab', 'openTab', ...recoveryActions]);
+  const supportedActions = Object.freeze(['type', 'fill', 'clear', 'appendText', 'setValue', 'choose', 'scrollIn', 'click', 'doubleClick', 'focus', 'selectText', 'check', 'uncheck', 'selectOption', 'hover', 'scroll', 'waitFor', 'press', 'uploadFile', 'switchTab', 'openTab', ...recoveryActions]);
   const supportedKeys = Object.freeze(['ENTER', 'TAB', 'SHIFT+TAB', 'ESC', 'BACKSPACE', 'DELETE', 'ARROWDOWN', 'ARROWUP', 'ARROWLEFT', 'ARROWRIGHT', 'CTRL+A', 'META+A']);
   function parse(script) {
     if (typeof script !== 'string' || !script.trim() || script.length > 4000) throw new Error('Expected a nonempty ClickFlow script of at most 4,000 characters.');
@@ -18,7 +18,7 @@
       if (!supportedActions.includes(action)) throw new Error(`relay.${action} is not implemented by this executor.`);
       let args;
       try { args = JSON.parse('[' + (match[2] || '') + ']'); } catch { throw new Error('Command arguments must use valid JSON quoting.'); }
-      const two = ['type', 'fill', 'appendText', 'setValue', 'selectOption', 'scroll'].includes(action);
+      const two = ['type', 'fill', 'appendText', 'setValue', 'selectOption', 'scroll', 'uploadFile'].includes(action);
       const count = action === 'back' ? 0 : action === 'waitForPage' ? 2 : ['findControl', 'scrollIn'].includes(action) || (action === 'waitFor' && args.length !== 1) ? 3 : two ? 2 : 1;
       if (args.length !== count) throw new Error(`relay.${action} requires ${count} arguments.`);
       const command = { action };
@@ -55,7 +55,10 @@
         }
         if (two) {
           if (typeof args[1] !== 'string' || args[1].length > 2000) throw new Error('Text arguments must be strings of at most 2,000 characters.');
-          command.text = args[1];
+          if (action === 'uploadFile') {
+            if (!/^f[1-4]$/.test(args[1])) throw new Error('Use a current task attachment ID.');
+            command.fileId = args[1];
+          } else command.text = args[1];
         }
       }
       commands.push(Object.freeze(command));
@@ -74,6 +77,79 @@
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || typeof value.action !== 'string') throw new Error('Expected exactly {"action":"ClickFlow commands"}.');
     if (!value.action.trim()) return Object.freeze({ action: '', commands: Object.freeze([]) });
     return Object.freeze({ action: value.action, commands: parse(value.action) });
+  }
+  function validPlan(steps) {
+    return Array.isArray(steps) && steps.length <= 20 && steps.every(step =>
+      step && Object.keys(step).sort().join(',') === 'goal,success' &&
+      [step.goal, step.success].every(text => typeof text === 'string' && text.trim() && text.length <= 240));
+  }
+  function parseWorkflow(value, initial, checking, remaining, effectObserved = true) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Include a workflow object alongside status, action and reason.');
+    }
+    if (Object.keys(value).some(key => !['remaining', 'advance', 'verification', 'choices'].includes(key))) {
+      throw new Error('Use only remaining, advance, verification and choices in workflow.');
+    }
+    if (typeof value.advance !== 'boolean') throw new Error('Set workflow.advance to a JSON boolean.');
+    if (!['none', 'verified', 'unconfirmed'].includes(value.verification)) {
+      throw new Error('Set workflow.verification to none, verified or unconfirmed.');
+    }
+    if (value.remaining !== undefined && !validPlan(value.remaining)) {
+      throw new Error('Use up to 20 workflow.remaining entries with only nonempty goal and success strings of up to 240 characters each.');
+    }
+    if (initial && !value.remaining?.length) {
+      throw new Error('The initial workflow requires a nonempty remaining plan with goal and success for each step.');
+    }
+    if (value.choices !== undefined && (!Array.isArray(value.choices) ||
+        value.choices.length < 2 || value.choices.length > 5 ||
+        value.choices.some(choice => typeof choice !== 'string' || !choice.trim() || choice.trim().length > 160) ||
+        new Set(value.choices.map(choice => choice.trim().toLowerCase())).size !== value.choices.length)) {
+      throw new Error('Use two to five distinct, concise options in workflow.choices.');
+    }
+    // The observation controls bookkeeping. Correcting it can never confirm an unsupported effect.
+    const verification = !checking ? 'none' : effectObserved && value.verification === 'verified' ? 'verified' : 'unconfirmed';
+    return { ...value, verification, advance: value.advance && verification === 'verified' && remaining > 0 };
+  }
+  function approvalPolicy(command, node, { label = '', requested = false, reason = '', missing = false, workflow = false } = {}) {
+    if (missing) return { decision: 'ASK_USER' };
+    const risk = workflow ? consequence(command, node) : classifyAction(command, node, label);
+    const requestedReview = requested && (workflow ? canCommitAction(command) || command.action === 'uploadFile' : !isPreparation(command, node, label));
+    if (workflow && requestedReview && (!risk || risk.category === 'submit')) {
+      const category = classifyAction({ action: 'click' }, null, reason)?.category;
+      if (category) return { decision: 'REQUIRE_APPROVAL', category, reason: 'Review the consequence before continuing.' };
+    }
+    if (risk) return { decision: 'REQUIRE_APPROVAL', ...risk };
+    if (requestedReview) return { decision: 'REQUIRE_APPROVAL', category: 'action', reason: 'Review the consequence before continuing.' };
+    return { decision: 'AUTO_EXECUTE' };
+  }
+  function consequence(command, node) {
+    if (!canCommitAction(command) && command.action !== 'uploadFile') return null;
+    const linked = attribute => (node?.getAttribute?.(attribute) || '').split(/\s+/).filter(Boolean)
+      .map(id => node.getRootNode?.().getElementById?.(id)?.innerText || '').join(' ');
+    const destination = node?.getAttribute?.('formaction') || node?.getAttribute?.('href') ||
+      command.url || (submitsForm(command, node) ? node?.form?.getAttribute?.('action') : '');
+    let targetPath = '';
+    if (destination) {
+      try { targetPath = decodeURIComponent(new URL(destination, 'https://local.invalid/').pathname); } catch {}
+    }
+    const effect = [linked('aria-describedby'), node?.getAttribute?.('title'), targetPath].filter(Boolean).join(' ');
+    const commitment = effect.replace(/\b(places|sends|publishes|deletes)\b/gi, word => word.slice(0, -1))
+      .replace(/\b(place|confirm) the (order|payment)\b/gi, '$1 $2');
+    const category = classifyAction({ action: 'click' }, null, commitment)?.category;
+    if (category) return { category, reason: 'The associated page details indicate a consequential action.' };
+    if (submitsForm(command, node)) {
+      const form = node.form;
+      const method = node.getAttribute?.('formmethod') || form.method || 'get';
+      const search = method.toLowerCase() === 'get' &&
+        (form.getAttribute?.('role') === 'search' || Boolean(form.querySelector?.('input[type="search"]')));
+      if (!search && method.toLowerCase() !== 'dialog') {
+        return { category: 'submit', reason: 'This control submits the form.' };
+      }
+    }
+    if (command.action === 'uploadFile' && !node?.form) {
+      return { category: 'action', reason: 'Selecting a file here may transmit it immediately.' };
+    }
+    return null;
   }
   function parseDecision(response) {
     let value = response;
@@ -96,6 +172,14 @@
       destination = { name: candidate.name.trim(), url: candidate.url ? safeURL(candidate.url) : '' };
     }
     return Object.freeze({ status: value.status, action: value.action, reason: value.reason, commands: Object.freeze(commands), ...(destination ? { destination } : {}), ...(hasBlockKind ? { blockKind: value.blockKind } : {}) });
+  }
+  function validateClarification(decision) {
+    if (decision.status !== 'blocked' || decision.blockKind !== 'missing_information') return;
+    const question = decision.reason.trim();
+    const asksForWebsite = /^(?:which|what) (?:[\w-]+ ){0,3}(?:website|site|url|tab|app|service) (?:should|can) (?:i|clickflow) (?:open|visit|use|switch to)\b/i.test(question);
+    if (asksForWebsite || !question.endsWith('?') || question.slice(0, -1).includes('?') || /[\r\n]/.test(question)) {
+      throw new Error('Ask one direct question for a missing task detail. Use needs_destination when another website is needed.');
+    }
   }
   function references(snapshotText) {
     return Array.from(snapshotText.matchAll(/^\[(e[1-9]\d*)\] /gm), (match) => match[1]);
@@ -176,7 +260,7 @@
     const verbs = { click: ['Clicking', 'Clicked'], doubleClick: ['Double-clicking', 'Double-clicked'],
       type: ['Typing in', 'Edited'], fill: ['Filling', 'Filled'], appendText: ['Adding text to', 'Edited'],
       clear: ['Clearing', 'Cleared'], setValue: ['Setting', 'Set'], choose: ['Selecting', 'Selected'],
-      press: ['Pressing', 'Pressed'], focus: ['Focusing', 'Focused'], selectText: ['Selecting text in', 'Selected text in'],
+      uploadFile: ['Attaching to', 'Selected file in'], press: ['Pressing', 'Pressed'], focus: ['Focusing', 'Focused'], selectText: ['Selecting text in', 'Selected text in'],
       check: ['Checking', 'Checked'], uncheck: ['Unchecking', 'Unchecked'], selectOption: ['Selecting in', 'Selected in'],
       hover: ['Hovering over', 'Hovered over'], scroll: ['Scrolling', 'Scrolled'], scrollIn: ['Scrolling', 'Scrolled'],
       waitFor: ['Waiting for', 'Checked'], switchTab: ['Switching to', 'Switched to'], openTab: ['Opening', 'Opened'] };
@@ -186,12 +270,12 @@
       return ({ waitForPage: 'Waiting for page', findControl: `Finding ${command.name}`, back: 'Going back' })[command.action];
     }
     const verb = verbs[command.action]?.[completed ? 1 : 0] || 'Action on';
-    if (command.outcome === 'unconfirmed') return `Outcome unconfirmed · ${field}`;
+    if (command.outcome === 'unconfirmed' || command.verification === 'unconfirmed') return `Outcome unconfirmed · ${field}`;
     if (completed && target?.endsWith(' · scroll did not move')) return `Scroll position unchanged · ${field}`;
-    return `${verb} ${command.action === 'press' ? command.key : field}` + (command.editVerified ? ' · verified' : '');
+    return `${verb} ${command.action === 'press' ? command.key : field}` + (command.editVerified || command.verification === 'verified' ? ' · verified' : '');
   }
   function displayMessage(text, fallback) {
     return /\brelay\s*\.\s*[a-zA-Z]/i.test(text || '') ? fallback : text || '';
   }
-  globalThis.RelayScript = Object.freeze({ displayMessage, progressLabel, classifyAction, isPreparation, safeURL, taskURLs, validateBrowserActions, recoveryActions, references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
+  globalThis.RelayScript = Object.freeze({ displayMessage, progressLabel, validPlan, parseWorkflow, validateClarification, approvalPolicy, classifyAction, isPreparation, safeURL, taskURLs, validateBrowserActions, recoveryActions, references, validateReferences, parseDecision, parseResponse, parse, supportedActions, supportedKeys, maxCommands: 10 });
 })();

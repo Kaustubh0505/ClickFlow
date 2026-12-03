@@ -59,11 +59,13 @@ test('Every provider surfaces invalid completed decisions and gets the shared co
     assert.equal(error.script, invalid);
     assert.equal(calls, 1);
     const retry = { ...task, provider, snapshotId: 'fresh', observation: { events: ['no_filtered_change'], details: [], lastAction: 'none' },
-      recoveryContext: { code: 'INVALID_DECISION', message: 'Correct the response.', action: '', attempt: 2, dispatchState: 'not_dispatched', inputMode: 'dom' } };
+      recoveryContext: { code: 'INVALID_DECISION', message: 'Correct the response.', action: '', attempt: 5, dispatchState: 'not_dispatched', inputMode: 'dom' } };
     const corrected = await worker.fetch(request(retry), env);
     assert.equal((await corrected.json()).action, 'relay.click("e1");');
     const leaked = await worker.fetch(request({ ...retry, recoveryContext: { ...retry.recoveryContext, action: invalid } }), env);
     assert.match((await leaked.json()).error, /Format correction requires/);
+    const overLimit = await worker.fetch(request({ ...retry, recoveryContext: { ...retry.recoveryContext, attempt: 6 } }), env);
+    assert.match((await overLimit.json()).error, /Invalid recovery context/);
     assert.equal(calls, 2);
   }
 });
@@ -137,4 +139,15 @@ test('voice route validates audio, limits requests, and returns only transcript 
   assert.deepEqual(await response.json(), { text: 'Check the fixture.' });
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.equal(run.mock.callCount(), 1);
+});
+
+test('Hosted provider outages have a retryable code for both HTTP and JSON errors', async t => {
+  const replies = [new Response(null, { status: 503 }), Response.json({ error: { code: 503 } })];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => replies[calls++]);
+  for (const provider of ['openrouter', 'gemini']) {
+    const result = await worker.fetch(request({ ...task, provider }), env);
+    assert.equal((await result.json()).code, 'PROVIDER_TEMPORARY');
+  }
+  assert.equal(calls, 2);
 });

@@ -57,10 +57,10 @@ test('New DOM recovery omits images, visual recovery requires them, and legacy r
     if (firstMode === 'dom') assert.throws(() => validateRequest({ ...body, screenshot: image }), /DOM-only/);
     else assert.throws(() => validateRequest({ ...body, screenshot: undefined }), /fresh screenshot/);
     if (code === 'INVALID_DECISION') {
-      validateRequest({ ...base, observation, recoveryContext: rejected(code, 2) });
+      validateRequest({ ...base, observation, recoveryContext: rejected(code, 5) });
       assert.throws(() => validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 2, 'visual') }), /input mode/);
     } else {
-      validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 2, 'visual') });
+      validateRequest({ ...base, observation, screenshot: image, recoveryContext: rejected(code, 5, 'visual') });
       assert.throws(() => validateRequest({ ...base, observation, recoveryContext: rejected(code, 2, 'dom') }), /input mode/);
     }
   }
@@ -71,7 +71,7 @@ test('New DOM recovery omits images, visual recovery requires them, and legacy r
 test('Backend enforces dialog/occlusion upgrades and rejects malformed recovery/observations before a request', () => {
   assert.throws(() => validateRequest({ ...base, observation: { ...observation, events: ['initial_observation'] } }), /screenshot/);
   for (const event of ['dialogs_changed', 'occlusion_increased']) assert.throws(() => validateRequest({ ...base, observation: { ...observation, events: [event] }, recoveryContext: rejected() }), /input mode/);
-  for (const change of [{ attempt: 3 }, { attempt: '1' }, { inputMode: 'unknown' }, { dispatchState: 'dispatched' }, { approved: true }]) assert.throws(() => validateRequest({ ...base, observation, recoveryContext: { ...rejected(), ...change } }), /Invalid recovery/);
+  for (const change of [{ attempt: 6 }, { attempt: '1' }, { inputMode: 'unknown' }, { dispatchState: 'dispatched' }, { approved: true }]) assert.throws(() => validateRequest({ ...base, observation, recoveryContext: { ...rejected(), ...change } }), /Invalid recovery/);
   for (const bad of [{ ...observation, secret: 'no' }, { ...observation, events: ['not_real'] }, { ...observation, events: ['no_filtered_change', 'dialogs_changed'] }, { ...observation, details: [{ kind: 'value', text: 'private' }] }, { ...observation, details: [{ kind: 'status', text: 'x'.repeat(101) }] }]) assert.throws(() => validateRequest({ ...base, observation: bad }), /Invalid observation/);
   assert.throws(() => validateRequest({ ...base, recoveryContext: rejected() }), /Invalid recovery/);
 });
